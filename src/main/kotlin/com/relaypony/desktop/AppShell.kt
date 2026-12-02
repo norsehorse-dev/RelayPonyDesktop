@@ -128,6 +128,5 @@ fun AppShell(c: DesktopController, themeMode: ThemeMode, onThemeChange: (ThemeMo
     if (c.sendToOpen) SendToDialog(c, onPair = { pairOpen = true })
     if (pairOpen) PairDialog(c) { pairOpen = false }
     c.pairing.prompt?.let { p -> PairPromptDialog(c, p) { if (p is DesktopPairing.Prompt.Paired) pairOpen = false } }
-    c.pendingVerify?.let { VerifyDialog(c, it) }
     c.problem?.let { ProblemDialog(it) { c.problem = null } }
 }

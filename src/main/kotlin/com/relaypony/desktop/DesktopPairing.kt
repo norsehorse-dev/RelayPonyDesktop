@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import com.relaypony.pake.WordCodePairing
 import com.relaypony.session.MainThread
 import com.relaypony.session.pairing.PairingFlow
+import com.relaypony.session.pairing.OldPairingCodeException
 import com.relaypony.session.pairing.PairingService
 import com.relaypony.session.pairing.PakeDetails
 import com.relaypony.session.pairing.QrPayloadV2
@@ -41,7 +42,7 @@ class DesktopPairing(
         data class Confirm(val pending: PairingFlow.Shower.Pending) : Prompt()
         /** This device read the other's QR and waits for it to confirm. */
         class Waiting(val name: String, val code: String, val nonceB: ByteArray) : Prompt()
-        data class Paired(val name: String, val oneWay: Boolean) : Prompt()
+        data class Paired(val name: String) : Prompt()
         data class Declined(val name: String) : Prompt()
         data class NoAnswer(val name: String) : Prompt()
         data class Problem(val text: String) : Prompt()
@@ -111,6 +112,8 @@ class DesktopPairing(
         if (prompt != null) return
         try {
             service.onScanned(text.trim())
+        } catch (e: OldPairingCodeException) {
+            showPrompt(Prompt.Problem(I18n.t("pair_old_code")))
         } catch (e: IllegalArgumentException) {
             showPrompt(
                 Prompt.Problem(
@@ -134,8 +137,7 @@ class DesktopPairing(
                     }
                 }, PairingFlow.VALIDITY_MS)
             }
-            is PairingService.Event.Paired -> pinned(ev.handle, ev.name, oneWay = false)
-            is PairingService.Event.PairedOneWay -> pinned(ev.handle, ev.name, oneWay = true)
+            is PairingService.Event.Paired -> pinned(ev.handle, ev.name)
             is PairingService.Event.Declined -> showPrompt(Prompt.Declined((prompt as? Prompt.Waiting)?.name ?: ""))
             is PairingService.Event.RouteUpdated -> Unit
             is PairingService.Event.Unpaired -> {
@@ -169,9 +171,9 @@ class DesktopPairing(
         }
     }
 
-    private fun pinned(handle: String, name: String, oneWay: Boolean) {
+    private fun pinned(handle: String, name: String) {
         onPinned(handle, name)
-        showPrompt(Prompt.Paired(name, oneWay))
+        showPrompt(Prompt.Paired(name))
         // The QR that was just used is spent; the next one shown is fresh.
         if (qr != null) refreshQr()
     }
@@ -264,7 +266,7 @@ class DesktopPairing(
             is WordCodePairing.Result.Paired -> {
                 word = null
                 pinWordCodePeer(result.peer)
-                pinned(result.peer.handle, result.peer.name, oneWay = false)
+                pinned(result.peer.handle, result.peer.name)
             }
             WordCodePairing.Result.Mismatch -> word = WordCode.Failed(I18n.t("word_mismatch"))
             WordCodePairing.Result.Timeout -> word = WordCode.Failed(I18n.t("word_timeout"))

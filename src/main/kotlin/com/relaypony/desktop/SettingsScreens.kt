@@ -198,15 +198,19 @@ fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Uni
         SwitchRow(tr("d_receive_toggle"), tr("d_receive_toggle_d"), c.receiving) { on -> if (on) c.startReceiving() else c.stopReceiving() }
         ListDivider()
         SwitchRow(tr("adv_accept_unpaired"), tr("adv_accept_unpaired_d"), c.acceptUnpaired) { c.setAcceptUnpairedSetting(it) }
+        ListDivider()
+        SwitchRow(tr("adv_require_pq"), tr("adv_require_pq_d"), c.requirePq) { c.setRequirePqSetting(it) }
 
         SectionHeader(tr("set_paired_header"))
         if (c.pairedDevices.isEmpty()) {
             Text(tr("d_paired_empty"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = onPair) { Text(tr("send_pair_new")) }
         }
+        val pqRevision = c.pqRevision
         c.pairedDevices.forEachIndexed { i, device ->
             if (i > 0) ListDivider()
-            ListRow(device.name, device.recipientHandle.take(20) + "…", trailing = {
+            val pqStatus = tr(if (pqRevision >= 0 && c.isPostQuantum(device.recipientHandle)) "set_paired_pq" else "set_paired_not_pq")
+            ListRow(device.name, device.recipientHandle.take(20) + "… · " + pqStatus, trailing = {
                 TextButton(onClick = { unpairing = device }) { Text(tr("set_paired_remove")) }
             })
         }
@@ -231,17 +235,6 @@ fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Uni
         }
         c.networkProblems.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
 
-        SectionHeader(tr("adv_verify_title"))
-        Text(tr("adv_verify_body"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val unpairedNearby = c.peers.filter { !c.isPaired(it.recipientHandle) }
-        if (unpairedNearby.isEmpty()) {
-            Text(tr("adv_verify_none"), style = MaterialTheme.typography.bodyMedium)
-        }
-        unpairedNearby.forEachIndexed { i, peer ->
-            if (i > 0) ListDivider()
-            ListRow(peer.name, trailing = { TextButton(onClick = { c.stageDiscovered(peer) }) { Text(tr("verify_action")) } })
-        }
-
         SectionHeader(tr("set_relay_header"))
         Text(tr("set_relay_body"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
@@ -258,7 +251,7 @@ fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Uni
                 when (c.relayHasMailboxes) {
                     null -> "d_relay_checking"
                     true -> "d_relay_ok"
-                    false -> "d_relay_old"
+                    false -> "wan_relay_outdated"
                 },
             ),
             style = MaterialTheme.typography.bodyMedium,
@@ -275,6 +268,8 @@ fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Uni
             TextButton(onClick = { QrInput.copy(c.myHandle); c.notice = I18n.t("inbox_copied") }) { Text(tr("pair_copy")) }
             TextButton(onClick = { rotating = true }) { Text(tr("adv_rotate_inbox")) }
         }
+        Text(tr("adv_pq_key_label"), style = MaterialTheme.typography.titleSmall)
+        SelectionContainer { Text(c.myPqId, style = MonoStyle) }
 
         SectionHeader(tr("set_backup_header"))
         Text(tr("set_backup_body"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

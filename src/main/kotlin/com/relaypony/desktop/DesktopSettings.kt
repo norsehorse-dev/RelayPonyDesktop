@@ -59,11 +59,10 @@ class DesktopSettings(private val file: File = File(Config.configDir, "settings.
         get() = get(KEY_ACCEPT_UNPAIRED) == "true"
         set(value) = put(KEY_ACCEPT_UNPAIRED, value.toString())
 
-    fun isSealedPeer(handle: String) = handle in set(KEY_SEALED)
-    fun markSealedPeer(handle: String) = add(KEY_SEALED, handle)
-
-    fun isTaggedPeer(handle: String) = handle in set(KEY_TAGGED)
-    fun markTaggedPeer(handle: String) = add(KEY_TAGGED, handle)
+    /** Only send to and receive from paired devices whose pairing is post-quantum (5.0). */
+    var requirePq: Boolean
+        get() = get(KEY_REQUIRE_PQ) == "true"
+        set(value) = put(KEY_REQUIRE_PQ, value.toString())
 
     fun peerUsesMyInbox(handle: String) = handle in set(KEY_INBOX_USERS)
     fun markPeerUsesMyInbox(handle: String) = add(KEY_INBOX_USERS, handle)
@@ -94,8 +93,7 @@ class DesktopSettings(private val file: File = File(Config.configDir, "settings.
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_INBOX = "inbox_id"
         const val KEY_ACCEPT_UNPAIRED = "accept_unpaired"
-        const val KEY_SEALED = "sealed_peers"
-        const val KEY_TAGGED = "tagged_peers"
+        const val KEY_REQUIRE_PQ = "require_pq"
         const val KEY_INBOX_USERS = "inbox_users"
     }
 }

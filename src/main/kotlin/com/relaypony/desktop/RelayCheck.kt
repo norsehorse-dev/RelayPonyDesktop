@@ -4,7 +4,6 @@ import com.relaypony.crypto.AgeProvider
 import com.relaypony.session.pairing.InboxIds
 import com.relaypony.session.pairing.PairMessages
 import com.relaypony.session.wan.RelayClient
-import com.relaypony.session.wan.RelaySignaling
 import com.relaypony.session.wan.RelayUrls
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,24 +40,8 @@ internal fun cmdRelayCheck() {
         "version ${info.version}, features ${info.features.sorted().joinToString(",").ifEmpty { "none" }}"
     }
 
-    // Signaling to a handle: what a WAN offer uses when no inbox is known.
-    step("2. Signal to this computer's handle and poll it back") {
-        val signaling = RelaySignaling(myHandle, base)
-        val sealed = PairMessages.seal(provider, myHandle, "RPCHECK|handle|${System.nanoTime()}")
-        signaling.sendRaw(myHandle, sealed)
-        var got: ByteArray? = null
-        repeat(6) {
-            if (got == null) {
-                signaling.poll().forEach { line -> signaling.sealedPayload(line)?.let { if (it.contentEquals(sealed)) got = it } }
-                if (got == null) Thread.sleep(500)
-            }
-        }
-        got ?: error("sent, but polling didn't return it (${signaling.stats})")
-        "round trip matched, ${signaling.stats}"
-    }
-
-    // Mailboxes: what pairing and 4.0 signaling use. A throwaway inbox, so nothing real is consumed.
-    step("3. Mailbox send and poll") {
+    // Mailboxes: what pairing and all signaling use (5.0 reaches the relay through them only). A throwaway inbox, so nothing real is consumed.
+    step("2. Mailbox send and poll") {
         val box = InboxIds.generate()
         val payload = PairMessages.seal(provider, myHandle, "RPCHECK|mbox|${System.nanoTime()}")
         client.mboxSend(box, payload)
@@ -69,7 +52,7 @@ internal fun cmdRelayCheck() {
     }
 
     // The relay-forward stream: what a WAN transfer falls back to when hole punching fails.
-    step("4. Relay stream data and fetch") {
+    step("3. Relay stream data and fetch") {
         val session = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val chunk = "UmVsYXlQb255IGNoZWNr"
         val endpoint = "${base.trimEnd('/')}/api/signal"

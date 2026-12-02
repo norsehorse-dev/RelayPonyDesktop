@@ -65,7 +65,6 @@ fun PairDialog(c: DesktopController, onDismiss: () -> Unit) {
 /** The live pairing QR (QR v2): good for five minutes and one use, then replaced. */
 @Composable
 private fun QrTab(c: DesktopController) {
-    var legacy by remember { mutableStateOf(false) }
     var readOpen by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
@@ -81,8 +80,8 @@ private fun QrTab(c: DesktopController) {
         }
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(tr(if (legacy) "pair_qr_legacy_body" else "pair_qr_body"), style = MaterialTheme.typography.bodyMedium)
-        val text = if (legacy) c.legacyQrText() else c.pairing.qr?.encode()
+        Text(tr("pair_qr_body"), style = MaterialTheme.typography.bodyMedium)
+        val text = c.pairing.qr?.encode()
         if (text != null) {
             val bitmap = remember(text) { qrImageBitmap(text) }
             // QR codes need dark modules on white in either theme, or phones can't read them.
@@ -91,12 +90,9 @@ private fun QrTab(c: DesktopController) {
             }
         }
         Text(tr("ob_this_device", c.deviceName), style = MaterialTheme.typography.bodyMedium)
-        if (!legacy) {
-            val secs = remaining / 1000
-            Text(tr("pair_qr_expires", "%d:%02d".format(secs / 60, secs % 60)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { c.pairing.refreshQr() }) { Text(tr("pair_qr_refresh")) }
-        }
-        TextButton(onClick = { legacy = !legacy }) { Text(tr(if (legacy) "pair_qr_show_new" else "pair_qr_show_legacy")) }
+        val secs = remaining / 1000
+        Text(tr("pair_qr_expires", "%d:%02d".format(secs / 60, secs % 60)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = { c.pairing.refreshQr() }) { Text(tr("pair_qr_refresh")) }
         ListDivider()
         TextButton(onClick = { readOpen = !readOpen }) { Text(tr("d_read_link")) }
         if (readOpen) {
@@ -208,7 +204,7 @@ fun PairPromptDialog(c: DesktopController, p: DesktopPairing.Prompt, onDone: () 
         is DesktopPairing.Prompt.Paired -> AlertDialog(
             onDismissRequest = dismiss,
             title = { Text(tr("pair_done_title", p.name)) },
-            text = { Text(if (p.oneWay) tr("pair_done_one_way", p.name) else tr("pair_done_body")) },
+            text = { Text(tr("pair_done_body")) },
             confirmButton = { TextButton(onClick = dismiss) { Text(tr("pair_done")) } },
         )
         else -> AlertDialog(
@@ -238,23 +234,5 @@ private fun SasCode(code: String) {
         style = MonoStyle.copy(fontSize = MaterialTheme.typography.headlineMedium.fontSize),
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.primary,
-    )
-}
-
-/** Pair by code with a nearby RelayPony 3 device (one-way pins, as on Android). */
-@Composable
-fun VerifyDialog(c: DesktopController, pv: DesktopController.PendingVerify) {
-    AlertDialog(
-        onDismissRequest = { c.pendingVerify = null },
-        title = { Text(tr("verify_title", pv.name)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr("verify_code_label"), style = MaterialTheme.typography.titleSmall)
-                Text(pv.sas, style = MonoStyle.copy(fontSize = MaterialTheme.typography.headlineMedium.fontSize), color = MaterialTheme.colorScheme.primary)
-                Text(tr("verify_hint", pv.name), style = MaterialTheme.typography.bodyMedium)
-            }
-        },
-        confirmButton = { Button(onClick = { c.confirmVerify() }) { Text(tr("verify_pair")) } },
-        dismissButton = { TextButton(onClick = { c.pendingVerify = null }) { Text(tr("pair_cancel")) } },
     )
 }

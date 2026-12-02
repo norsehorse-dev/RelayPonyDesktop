@@ -4,7 +4,6 @@ import com.relaypony.crypto.AgeProvider
 import com.relaypony.session.FileNames
 import com.relaypony.session.OutgoingFile
 import com.relaypony.session.SocketTransfer
-import com.relaypony.session.HelloAuth
 import com.relaypony.session.RefusedException
 import com.relaypony.session.TransferLimits
 import com.relaypony.session.pairing.LanPair
@@ -341,11 +340,15 @@ private fun cmdDevices() {
 /** Advertise, print our pairing QR, and accept incoming transfers until interrupted. */
 private fun cmdReceive(args: List<String>) {
     val provider = AgeProvider()
-    val identity = FileIdentityStore(Config.identityFile).loadOrCreate(provider)
-    val handle = String(provider.recipientToQr(provider.recipientOf(identity)), Charsets.UTF_8)
-    val myScalar = provider.scalarOf(identity)
+    val identityStore = FileIdentityStore(Config.identityFile)
+    val baseIdentity = identityStore.loadOrCreate(provider)
+    val handle = String(provider.recipientToQr(provider.recipientOf(baseIdentity)), Charsets.UTF_8)
     val trust = FileTrustStore(Config.trustFile)
     val settings = DesktopSettings()
+    // 5.0: transfers may be sealed to this computer's hybrid key, and a post-quantum pair tags its
+    // HELLO with RPH2. The command line reads the exchange state the app built; it doesn't run one.
+    val pq = PqSupport(provider, baseIdentity, identityStore, trust)
+    val identity = pq.identity
     val name = Config.loadName()
     val inbox = parseDir(args) ?: Config.defaultInbox()
     val acceptUnpaired = "--accept-unpaired" in args || settings.acceptUnpaired
@@ -395,7 +398,8 @@ private fun cmdReceive(args: List<String>) {
         runCatching { server.close() }
     })
 
-    // Paired-only receive (PROTOCOL_v3 section 9.2), the same rule as the GUI and the phones.
+    // Paired-only receive (PROTOCOL_v3 section 9.2, PROTOCOL_v4 sections 6.1 and 7.1), the same
+    // rule as the GUI and the phones.
     val seenTags = HashMap<String, Long>()
     val gate: (WireProtocol.Hello) -> String? = gate@{ hello ->
         val from = hello.recipientHandle
@@ -405,12 +409,15 @@ private fun cmdReceive(args: List<String>) {
         if (pinned && auth != null) {
             val key = auth.tag.joinToString("") { "%02x".format(it) }
             seenTags.entries.removeAll { now - it.value > 20 * 60 * 1000L }
-            if (HelloAuth.verify(myScalar, handle, from, auth, now) && seenTags.put(key, now) == null) {
-                settings.markTaggedPeer(from)
-                return@gate null
+            when (pq.verifyTag(from, auth, now, settings.requirePq)) {
+                PqSupport.TagVerdict.GOOD -> if (seenTags.put(key, now) == null) return@gate null
+                PqSupport.TagVerdict.NOT_POST_QUANTUM -> {
+                    System.err.println("Refused files from \"${hello.deviceName.take(64)}\": its pairing with this computer must be post-quantum first. Open RelayPony on both.")
+                    return@gate PqSupport.REFUSE_PQ
+                }
+                PqSupport.TagVerdict.BAD -> Unit
             }
         } else {
-            if (pinned && !settings.isTaggedPeer(from)) return@gate null
             if (!pinned && acceptUnpaired) return@gate null
         }
         System.err.println("Refused files from \"${hello.deviceName.take(64)}\": it isn't paired with this computer.")
@@ -524,10 +531,6 @@ private fun cmdPair(args: List<String>) {
                 println("Confirm on ${ev.name} if it shows the same code. Waiting…")
             }
             is PairingService.Event.Paired -> { println("Paired with ${ev.name}."); exitCode = 0; done.countDown() }
-            is PairingService.Event.PairedOneWay -> {
-                println("Paired with ${ev.name}. It runs an older RelayPony, so pair from that device too.")
-                exitCode = 0; done.countDown()
-            }
             is PairingService.Event.Declined -> { println("The other device cancelled."); done.countDown() }
             is PairingService.Event.Unpaired -> println("${ev.name} unpaired this computer.")
             is PairingService.Event.RouteUpdated -> Unit
@@ -554,7 +557,7 @@ private fun cmdPair(args: List<String>) {
 
     // The relay copy: poll this device's inbox.
     Thread {
-        val mailboxes = relay.info()?.hasMailboxes == true
+        val mailboxes = relay.hasMailboxes() != false
         if (!mailboxes) System.err.println("(The relay has no private inboxes, so pairing works over this network only.)")
         while (mailboxes && done.count > 0) {
             runCatching { relay.mboxPoll(settings.inboxId) }.getOrNull()?.forEach { blob ->
@@ -569,6 +572,9 @@ private fun cmdPair(args: List<String>) {
         if (code != null) {
             try {
                 service.onScanned(code)
+            } catch (e: com.relaypony.session.pairing.OldPairingCodeException) {
+                println("That code is from RelayPony 3, which can no longer pair with this version. Update RelayPony on the other device, then use its new code.")
+                done.countDown()
             } catch (e: IllegalArgumentException) {
                 println(if (code.contains(myHandle)) "That's this computer's own code." else "That isn't a RelayPony pairing code.")
                 done.countDown()
@@ -624,16 +630,26 @@ private fun cmdSend(args: List<String>) {
         discoveredTarget(to, trust) ?: return
     }
 
-    val recipient = provider.recipientFromQr(target.recipientHandle.toByteArray(Charsets.UTF_8))
+    // 5.0: the hybrid key and RPH2 for a post-quantum pair, the handle and RPH1 for a 4.x device.
+    val keys = try {
+        PqSupport(provider, identity, FileIdentityStore(Config.identityFile), trust)
+            .sendKeysFor(target.recipientHandle, DesktopSettings().requirePq)
+    } catch (e: PqSupport.NotPostQuantumException) {
+        println(
+            if (e.pending) "Still setting up post-quantum keys with ${target.name}. Open RelayPony on both devices, then try again."
+            else "${target.name} isn't on RelayPony 5 yet, and this computer requires post-quantum."
+        )
+        return
+    }
     val outgoing = files.map { f -> OutgoingFile(f.name, guessMime(f.name), f.length()) { FileInputStream(f) } }
     val total = files.sumOf { it.length() }
     println("Sending ${files.size} file(s) ($total bytes) to ${target.name} at ${target.host}:${target.port}…")
     try {
         SocketTransfer.sendTo(
-            target.host, target.port, provider, listOf(recipient), Config.loadName(), myHandle, outgoing,
+            target.host, target.port, provider, listOf(keys.recipient), Config.loadName(), myHandle, outgoing,
             peerMaxWire = target.maxWire,
-            // The signed HELLO (PROTOCOL_v3 section 9.1): a 4.0 receiver takes paired senders by it.
-            helloAuth = HelloAuth.signer(provider.scalarOf(identity), myHandle, target.recipientHandle),
+            // The signed HELLO (PROTOCOL_v3 section 9.1): a receiver takes paired senders by it.
+            helloAuth = keys.helloAuth,
         ) { sent, tot ->
             val pct = if (tot > 0) sent * 100 / tot else 100
             print("\r  $pct%   ")
@@ -641,6 +657,10 @@ private fun cmdSend(args: List<String>) {
         println("\rSent ${files.size} file(s) to ${target.name}.   ")
     } catch (e: RefusedException) {
         println()
+        if (e.reason == PqSupport.REFUSE_PQ) {
+            System.err.println("${target.name} only takes post-quantum transfers from this computer. Open RelayPony on both, then try again in a moment.")
+            return
+        }
         System.err.println("${target.name} refused the files: it doesn't have this computer paired.")
         System.err.println("  Pair them with `relaypony pair`, then send again.")
     } catch (e: Exception) {

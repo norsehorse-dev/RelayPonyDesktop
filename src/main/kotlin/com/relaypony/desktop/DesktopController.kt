@@ -8,7 +8,6 @@ import com.relaypony.crypto.AgeProvider
 import com.relaypony.pake.WordCodePairing
 import com.relaypony.session.FileNames
 import com.relaypony.session.FolderZip
-import com.relaypony.session.HelloAuth
 import com.relaypony.session.IdentityBackup
 import com.relaypony.session.OutgoingFile
 import com.relaypony.session.RefusedException
@@ -21,8 +20,10 @@ import com.relaypony.session.pairing.PairingService
 import com.relaypony.session.pairing.PakeDetails
 import com.relaypony.session.pairing.PeerRoute
 import com.relaypony.session.pairing.PinnedDevice
-import com.relaypony.session.pairing.QrPayload
-import com.relaypony.session.pairing.Sas
+import com.relaypony.session.pairing.PqExchange
+import com.relaypony.session.pairing.PqLink
+import com.relaypony.session.pairing.PqMode
+import com.relaypony.session.pairing.PqPeer
 import com.relaypony.session.wan.RelayClient
 import com.relaypony.session.wan.RelayConfig
 import com.relaypony.session.wan.RelayUrls
@@ -40,9 +41,9 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.swing.SwingUtilities
 
 /**
- * The GUI's application state and operations, on the Android app's protocol core (PROTOCOL_v3,
- * RelayPony 4.0): QR v2 pairing, paired-only receive with a signed HELLO, sends over the LAN or the
- * internet, folders as safe zips and text drops. Mirrors the Android TransferController so the two
+ * The GUI's application state and operations, on the Android app's protocol core (PROTOCOL_v3 and
+ * v4, RelayPony 5.0): QR v2 pairing, post-quantum pairs, paired-only receive with a signed HELLO,
+ * sends over the LAN or the internet, folders as safe zips and text drops. Mirrors the Android TransferController so the two
  * behave the same. Network work runs on background threads; Compose state is only touched on the
  * Swing event thread, through [ui] or the WAN layer's [main].
  */
@@ -53,7 +54,7 @@ class DesktopController {
 
     private val provider = AgeProvider()
     private val identityStore = FileIdentityStore(Config.identityFile)
-    private val identity = identityStore.loadOrCreate(provider)
+    private val baseIdentity = identityStore.loadOrCreate(provider)
     private val trust = FileTrustStore(Config.trustFile)
     private val routes = FilePeerRouteStore()
     private val settings = DesktopSettings()
@@ -63,8 +64,58 @@ class DesktopController {
     private val debugOn = System.getenv("RELAYPONY_DEBUG") == "1"
 
     /** This device's age handle (public key). An identity import takes effect at the next launch. */
-    val myHandle: String = String(provider.recipientToQr(provider.recipientOf(identity)), Charsets.UTF_8)
-    private val myScalar: ByteArray = provider.scalarOf(identity)
+    val myHandle: String = String(provider.recipientToQr(provider.recipientOf(baseIdentity)), Charsets.UTF_8)
+    private val myScalar: ByteArray = provider.scalarOf(baseIdentity)
+
+    // ---- Post-quantum pairs (PROTOCOL_v4) ----
+
+    /** The hybrid key, each paired device's exchange state, and the send and receive rules. */
+    private val pq = PqSupport(provider, baseIdentity, identityStore, trust) { peer, payload -> sendPqMessage(peer, payload) }
+
+    /** The age identity with the hybrid key attached, so everything this computer opens (inbox
+     *  messages, PAIR frames, transfers) may be sealed to either key. */
+    private val identity = pq.identity
+
+    /** Exchanges hybrid keys with every paired device that answers. Event thread only. */
+    private val pqExchange: PqExchange = pq.exchange
+
+    /** A short fingerprint of this computer's post-quantum key, for Settings. */
+    val myPqId: String = com.relaypony.crypto.PqPair.pqId(myHandle, pq.pqIdentity.publicKey)
+
+    /**
+     * Require post-quantum (plan D5). While on, this computer neither sends to nor receives from a
+     * paired device whose pairing isn't post-quantum, and a paired device can't replace its
+     * post-quantum key without pairing again. Off by default.
+     */
+    var requirePq by mutableStateOf(settings.requirePq); private set
+
+    fun setRequirePqSetting(on: Boolean) {
+        requirePq = on
+        settings.requirePq = on
+    }
+
+    /** Bumped when a pairing's post-quantum state changes, so the paired list redraws. */
+    var pqRevision by mutableStateOf(0); private set
+
+    /** Whether the pairing with [handle] is post-quantum yet (shown in the paired devices list). */
+    fun isPostQuantum(handle: String): Boolean = pqExchange.isReady(handle)
+
+    private val pqLink = object : PqLink {
+        override fun mode(peer: String): PqMode = pqExchange.mode(peer)
+        override fun peerPq(peer: String): ByteArray? = pqExchange.peerPq(peer)
+        override fun k5(peer: String, info: String): ByteArray? = pqExchange.k5(peer, info)
+        override fun requirePq(): Boolean = settings.requirePq
+    }
+
+    /** A key message goes to the peer's inbox on its relay when there is a route, and over the
+     *  LAN when the peer is in sight. No probe: this runs often. */
+    private fun sendPqMessage(peer: String, payload: ByteArray) {
+        val route = routes.get(peer)
+        if (route != null) {
+            background("relaypony-pq-send") { runCatching { relayClient(route.relay).mboxSend(route.inboxId, payload) } }
+        }
+        deliverPairOverLan(peer, payload, probe = false)
+    }
 
     /** Editable, persisted display name. Changing it refreshes the QR and re-advertises. */
     var deviceName by mutableStateOf(Config.loadName()); private set
@@ -122,18 +173,29 @@ class DesktopController {
     /** This device's relay, normalized ("" for the default). */
     private val myRelay: String get() = RelayUrls.normalize(relayServer)
 
-    /** Whether this device's relay has mailboxes (relay 2.0). Null until the first check answers. */
+    /**
+     * Whether this device's relay has mailboxes (relay 2.0). Null until the relay has answered:
+     * 5.0 reaches the relay through mailboxes only, so "couldn't ask" must not read as "no".
+     */
     var relayHasMailboxes by mutableStateOf<Boolean?>(null); private set
+    @Volatile private var relayKnown: Boolean? = null
+    private val relayCheckRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val relayClients = ConcurrentHashMap<String, RelayClient>()
     private fun relayClient(normalized: String): RelayClient =
         relayClients.getOrPut(normalized) { RelayClient(RelayUrls.base(normalized)) }
 
     private fun checkRelayFeatures() {
+        if (!relayCheckRunning.compareAndSet(false, true)) return
         val relay = myRelay
         background("relaypony-relay-info") {
-            val info = relayClient(relay).info()
-            ui { if (relay == myRelay) relayHasMailboxes = info?.hasMailboxes ?: false }
+            try {
+                val answer = relayClient(relay).hasMailboxes()
+                if (relay == RelayUrls.normalize(settings.relayServer)) relayKnown = answer
+                ui { if (relay == myRelay) relayHasMailboxes = answer }
+            } finally {
+                relayCheckRunning.set(false)
+            }
         }
     }
 
@@ -147,6 +209,7 @@ class DesktopController {
         // devices again on next contact (PROTOCOL_v3 section 5.3).
         relayClients.clear()
         relayHasMailboxes = null
+        relayKnown = null
         settings.clearInboxUsers()
         checkRelayFeatures()
         notice = if (v.isEmpty()) I18n.t("set_relay_reset_done") else I18n.t("set_relay_saved")
@@ -184,15 +247,14 @@ class DesktopController {
         val auth = hello.auth
         val now = System.currentTimeMillis()
         if (pinned && auth != null) {
-            if (HelloAuth.verify(myScalar, myHandle, from, auth, now) && firstUseOf(auth.tag, now)) {
-                settings.markTaggedPeer(from)
-                return null
+            return when (pq.verifyTag(from, auth, now, settings.requirePq)) {
+                PqSupport.TagVerdict.NOT_POST_QUANTUM -> PqSupport.REFUSE_PQ
+                PqSupport.TagVerdict.GOOD -> if (firstUseOf(auth.tag, now)) null else refuse(hello)
+                PqSupport.TagVerdict.BAD -> refuse(hello)
             }
-            return refuse(hello)
         }
-        // A paired 3.x device sends no tag. Once a device has tagged, an untagged HELLO claiming
-        // to be it is refused.
-        if (pinned && !settings.isTaggedPeer(from)) return null
+        // 5.0 (PROTOCOL_v4 section 7.1): a paired device always tags its HELLO. One that claims a
+        // paired handle with no tag is refused.
         if (!pinned && acceptUnpaired) return null
         return refuse(hello)
     }
@@ -239,11 +301,15 @@ class DesktopController {
         // Inbound WAN transfers spool here (ciphertext) before decoding, not in Downloads.
         spoolDir = { File(Config.configDir, "wan-spool") },
         limits = { receiveLimits() },
-        isSealedPeer = { settings.isSealedPeer(it) },
-        markSealedPeer = { settings.markSealedPeer(it) },
+        pq = pqLink,
         main = main,
     ).apply {
-        onSendStatus = { peer, st -> debug("send ${peer.take(16)}: ${st.kind}${st.arg?.let { " ($it)" } ?: ""}"); onWanLegStatus(peer, st) }
+        onSendStatus = { peer, st ->
+            debug("send ${peer.take(16)}: ${st.kind}${st.arg?.let { " ($it)" } ?: ""}")
+            onWanLegStatus(peer, st)
+            // The exchange with this device is unfinished: push it along, by relay and LAN.
+            if (st.kind == WanStatusKind.PQ_PENDING) pqExchange.start(peer, force = true)
+        }
         onSendProgress = { peer, sent, total ->
             debug("send ${peer.take(16)}: $sent / $total bytes")
             updateLeg(peer) { if (it.route != SendRoute.NEARBY && it.active) it.copy(progress = sent.toFloat() / total) else it }
@@ -268,6 +334,10 @@ class DesktopController {
         WanStatusKind.RECEIVED -> I18n.t("wan_received", st.count, st.arg ?: "")
         WanStatusKind.RECEIVE_FAILED -> I18n.t("wan_receive_failed", st.arg ?: I18n.t("wan_unknown_error"))
         WanStatusKind.CANCELLED -> I18n.t("wan_cancelled")
+        WanStatusKind.PQ_PENDING -> I18n.t("wan_pq_pending")
+        WanStatusKind.PQ_REQUIRED -> I18n.t("wan_pq_required")
+        WanStatusKind.NO_ROUTE -> I18n.t("wan_no_route")
+        WanStatusKind.RELAY_OUTDATED -> I18n.t("wan_relay_outdated")
     }
 
     private fun recordWanReceived(batch: WanTransfer.ReceivedBatch) {
@@ -293,6 +363,7 @@ class DesktopController {
             background("relaypony-pair-send") { runCatching { relayClient(relay).mboxSend(inboxId, payload) } }
             deliverPairOverLan(peer, payload)
         },
+        pq = pqExchange,
     )
 
     val pairing = DesktopPairing(
@@ -311,6 +382,7 @@ class DesktopController {
         pinWordCodePeer = { peer ->
             trust.pin(peer.handle, peer.name)
             routes.put(peer.handle, PeerRoute(peer.inboxId, peer.relay))
+            pqExchange.start(peer.handle, force = true)
         },
     )
 
@@ -318,12 +390,16 @@ class DesktopController {
         if (relayServer.isNotEmpty()) RelayConfig.baseUrl = RelayUrls.base(myRelay)
         pairingService.onEvent = { ev -> pairing.onEvent(ev) }
         wan.hooks = object : WanTransfer.InboxHooks {
-            override fun myInbox(): String? = if (relayHasMailboxes == true) settings.inboxId else null
+            override fun myInbox(): String? = if (relayKnown != false) settings.inboxId else null
+            override fun relayUsable(): Boolean {
+                if (relayKnown == null) checkRelayFeatures()
+                return relayKnown != false
+            }
             override fun myRelayClient(): RelayClient = relayClient(myRelay)
             override fun route(peer: String): PeerRoute? = routes.get(peer)
             override fun clientFor(relay: String): RelayClient = relayClient(relay)
             override fun announcement(peer: String): ByteArray? =
-                if (relayHasMailboxes == true && trust.isPinned(peer)) pairingService.inboxAnnouncement(peer) else null
+                if (relayKnown != false && trust.isPinned(peer)) pairingService.inboxAnnouncement(peer) else null
             override fun peerUsesMyInbox(peer: String): Boolean = settings.peerUsesMyInbox(peer)
             override fun markPeerUsesMyInbox(peer: String) { debug("${peer.take(16)} reached this computer through its inbox"); settings.markPeerUsesMyInbox(peer) }
         }
@@ -340,7 +416,20 @@ class DesktopController {
             .forEach { received.add(it) }
         receivedLog.retain(received.map { it.file.path }.toSet())
         checkRelayFeatures()
+        pqExchange.allowKeyChange = { !settings.requirePq }
+        pqExchange.onEvent = { ev ->
+            pqRevision++
+            when (ev) {
+                is PqExchange.Event.KeyChanged -> notice = I18n.t("pq_key_changed", pinnedName(ev.handle))
+                is PqExchange.Event.KeyChangeRefused -> notice = I18n.t("pq_key_change_refused", pinnedName(ev.handle))
+                is PqExchange.Event.Ready -> Unit
+            }
+        }
+        // Pairs made before 5.0, and any exchange a lost message left unfinished.
+        ui { trust.all().forEach { pqExchange.start(it.recipientHandle) } }
     }
+
+    private fun pinnedName(handle: String): String = trust.get(handle)?.name ?: handle.take(12)
 
     /** Whether pairing turned the listener on, so it can turn it off again afterwards. */
     private var pairStartedListener = false
@@ -364,11 +453,11 @@ class DesktopController {
      * accepts PAIR frames. If it isn't in the list yet, probe once. Best effort: the relay copy
      * goes out regardless.
      */
-    private fun deliverPairOverLan(peer: String, payload: ByteArray) {
+    private fun deliverPairOverLan(peer: String, payload: ByteArray, probe: Boolean = true) {
         val known = peers.toList()
         background("relaypony-pair-lan") {
             var target = known.firstOrNull { it.recipientHandle == peer && it.pairCapable }
-            if (target == null) {
+            if (target == null && probe) {
                 runCatching {
                     finder.probe(1500) { p ->
                         addPeer(p)
@@ -382,9 +471,6 @@ class DesktopController {
 
     fun isPaired(handle: String): Boolean = trust.isPinned(handle)
 
-    /** The 3.x pairing QR (one-way pin), for a device that hasn't updated to RelayPony 4. */
-    fun legacyQrText(): String = QrPayload(QrPayload.CURRENT_VERSION, provider.schemeId, myHandle, deviceName).encode()
-
     private fun refreshPaired() {
         // A 2.x build could pin this computer's own handle (mDNS lists ourselves); never offer it.
         val all = trust.all().filter { it.recipientHandle != myHandle }
@@ -393,9 +479,8 @@ class DesktopController {
     }
 
     /**
-     * Unpair [handle] (PROTOCOL_v3 section 4.7). The signed notice goes out best effort by every
-     * path: the peer's inbox, its handle queue on this device's relay, and the LAN. Then the pin
-     * and route are dropped here.
+     * Unpair [handle] (PROTOCOL_v3 section 4.7). The signed notice goes out best effort by both
+     * paths: the peer's inbox and the LAN. Then the pin and route are dropped here.
      */
     fun unpair(handle: String) {
         val name = trust.get(handle)?.name ?: "device"
@@ -406,8 +491,6 @@ class DesktopController {
             if (route != null) {
                 background("relaypony-unpair") { runCatching { relayClient(route.relay).mboxSend(route.inboxId, unpairMsg) } }
             }
-            // The route is gone now, so this one goes to the handle queue.
-            wan.sendSealed(handle, unpairMsg)
             deliverPairOverLan(handle, unpairMsg)
         }
         afterUnpin(handle)
@@ -418,6 +501,7 @@ class DesktopController {
     private fun afterUnpin(handle: String) {
         settings.forgetInboxUser(handle)
         refreshPaired()
+        pqRevision++
     }
 
     /** Rename this device: persist, refresh the QR, and re-announce if live. */
@@ -441,8 +525,10 @@ class DesktopController {
             val result = runCatching {
                 dest.outputStream().use { out ->
                     IdentityBackup.export(
-                        passphrase, provider.identityToString(identity), trust.all(), out,
+                        passphrase, provider.identityToString(baseIdentity), trust.all(), out,
                         inboxId = settings.inboxId, routes = routes.all(),
+                        pqIdentitySecret = pq.pqIdentity.secretString(),
+                        pqPeers = pq.peers.all().mapValues { it.value.encode() },
                     )
                 }
                 runCatching { Files.setPosixFilePermissions(dest.toPath(), setOf(OWNER_READ, OWNER_WRITE)) }
@@ -468,6 +554,14 @@ class DesktopController {
                 busy = false
                 result.onSuccess { imported ->
                     identityStore.save(imported.identitySecret)
+                    // A format 1 backup has no post-quantum identity: this computer keeps its own.
+                    // Pair secrets only make sense with the hybrid key they were made for.
+                    imported.pqIdentitySecret?.let { secret ->
+                        identityStore.savePq(secret)
+                        imported.pqPeers.forEach { (handle, line) ->
+                            runCatching { PqPeer.decode(line) }.getOrNull()?.let { pq.peers.put(handle, it) }
+                        }
+                    }
                     imported.devices.forEach { trust.pin(it.recipientHandle, it.name, it.pinnedAtEpochMs) }
                     imported.routes.forEach { (handle, route) -> routes.put(handle, route) }
                     imported.inboxId?.let { settings.setInboxId(it) }
@@ -485,6 +579,10 @@ class DesktopController {
         if (p.recipientHandle == myHandle) return@ui
         val i = peers.indexOfFirst { it.recipientHandle == p.recipientHandle }
         if (i >= 0) peers[i] = p else peers.add(p)
+        // A paired device in sight that isn't post-quantum yet: offer it our hybrid key over the
+        // LAN. A 4.x device drops the message; the exchange throttles itself to once a minute.
+        val h = p.recipientHandle
+        if (p.pairCapable && trust.isPinned(h) && !pqExchange.isReady(h)) pqExchange.start(h)
     }
 
     /** Start continuous discovery. Call once. */
@@ -839,16 +937,18 @@ class DesktopController {
         lanCancelled.remove(h)
         background("relaypony-lan-send") {
             val result = runCatching {
-                val recipient = provider.recipientFromQr(h.toByteArray(Charsets.UTF_8))
+                // 5.0: the hybrid key and RPH2 for a post-quantum pair, the handle and RPH1 for a
+                // 4.x device. An unfinished exchange is pushed along and given a few seconds.
+                val keys = pq.sendKeysFor(h, settings.requirePq, PQ_WAIT_MS) { ui { pqExchange.start(h, force = true) } }
                 var attempt = 0
                 var lastPost = 0L
                 while (true) {
                     if (h in lanCancelled) throw java.io.IOException("stopped")
                     try {
                         SocketTransfer.sendTo(
-                            peer.host, peer.port, provider, listOf(recipient), deviceName, myHandle, files,
+                            peer.host, peer.port, provider, listOf(keys.recipient), deviceName, myHandle, files,
                             peerMaxWire = peer.maxWire,
-                            helloAuth = HelloAuth.signer(myScalar, myHandle, h),
+                            helloAuth = keys.helloAuth,
                             onSocket = { lanSockets[h] = it },
                             onProgress = { sent, total ->
                                 val now = System.currentTimeMillis()
@@ -876,6 +976,13 @@ class DesktopController {
                 when {
                     h in lanCancelled -> updateLeg(h) { it.copy(state = LegState.CANCELLED) }
                     result.isSuccess -> updateLeg(h) { it.copy(state = LegState.SENT, progress = 1f) }
+                    // The pairing isn't post-quantum where it has to be. The internet would say the same.
+                    error is PqSupport.NotPostQuantumException -> updateLeg(h) {
+                        it.copy(state = LegState.FAILED, error = I18n.t(if (error.pending) "pq_pending" else "pq_required", it.name))
+                    }
+                    error is RefusedException && error.reason == PqSupport.REFUSE_PQ -> updateLeg(h) {
+                        it.copy(state = LegState.FAILED, error = I18n.t("xfer_refused_pq", it.name))
+                    }
                     // It's there but doesn't have this device paired: no point trying the internet.
                     error is RefusedException -> updateLeg(h) {
                         it.copy(state = LegState.FAILED, refused = true, error = I18n.t("xfer_refused", it.name))
@@ -905,6 +1012,10 @@ class DesktopController {
                 WanStatusKind.SENT -> leg.copy(state = LegState.SENT, progress = 1f)
                 WanStatusKind.CANCELLED -> leg.copy(state = LegState.CANCELLED)
                 WanStatusKind.SEND_FAILED, WanStatusKind.PREPARE_FAILED -> leg.copy(state = LegState.FAILED, error = st.arg)
+                WanStatusKind.PQ_PENDING -> leg.copy(state = LegState.FAILED, error = I18n.t("pq_pending", leg.name))
+                WanStatusKind.PQ_REQUIRED -> leg.copy(state = LegState.FAILED, error = I18n.t("pq_required", leg.name))
+                WanStatusKind.NO_ROUTE -> leg.copy(state = LegState.FAILED, error = I18n.t("xfer_no_route", leg.name))
+                WanStatusKind.RELAY_OUTDATED -> leg.copy(state = LegState.FAILED, error = I18n.t("wan_relay_outdated"))
                 else -> leg
             }
         }
@@ -1058,24 +1169,6 @@ class DesktopController {
         }
     }
 
-    // ---- Pair by code with a nearby RelayPony 3 device (one-way pins, as on Android) ----
-
-    data class PendingVerify(val handle: String, val name: String, val sas: String)
-
-    var pendingVerify by mutableStateOf<PendingVerify?>(null)
-
-    fun stageDiscovered(peer: DesktopDiscovery.Peer) {
-        pendingVerify = PendingVerify(peer.recipientHandle, peer.name, Sas.code(myHandle, peer.recipientHandle))
-    }
-
-    fun confirmVerify() {
-        val pv = pendingVerify ?: return
-        trust.pin(pv.handle, pv.name)
-        refreshPaired()
-        status = I18n.t("st_paired_with", pv.name)
-        pendingVerify = null
-    }
-
     fun stop() {
         runCatching { wan.stop() }
         runCatching { finder.close() }
@@ -1211,6 +1304,8 @@ class DesktopController {
 
     private companion object {
         const val TAG_MEMORY_MS = 20 * 60 * 1000L
+        /** How long a LAN send waits for an unfinished key exchange before it fails with a message. */
+        const val PQ_WAIT_MS = 4_000L
         const val MAX_REQUESTS = 10
         const val SEND_MAX_ATTEMPTS = 3
         const val SEND_RETRY_BASE_MS = 800L

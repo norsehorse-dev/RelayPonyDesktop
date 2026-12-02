@@ -174,7 +174,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Deb, TargetFormat.Msi)
             packageName = "RelayPony"
-            packageVersion = "4.0.0"
+            packageVersion = "5.0.0"
             description = "Encrypted, direct device-to-device file transfer"
             vendor = "NorseHorse"
             copyright = "Copyright 2026 NorseHorse"

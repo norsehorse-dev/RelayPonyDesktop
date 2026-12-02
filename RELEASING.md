@@ -2,14 +2,14 @@
 
 Each release ships installers for every platform: a notarized **`.dmg`** (macOS, Apple Silicon);
 **`.deb`**, portable **`.tar.gz`**, and **`.AppImage`** builds for Linux in both **x86_64** and
-**aarch64**; and an **`.msi`** (Windows, x64). CI builds and publishes the Linux and Windows assets on
+**aarch64**; and an **`.msi`** plus a portable **`.zip`** (Windows, x64). CI builds and publishes the Linux and Windows assets on
 every tag; the macOS `.dmg` is notarized on a Mac and uploaded to the release. An AUR package
 (`relaypony-bin`) covers both Linux arches; see below.
 
 The website (relaypony.app/desktop.php) links to the **stable asset names** `RelayPony-macOS.dmg`,
 `RelayPony-linux.deb`, `RelayPony-linux-x86_64.tar.gz`, `RelayPony-x86_64.AppImage`,
-`RelayPony-linux-arm64.deb`, `RelayPony-linux-aarch64.tar.gz`, `RelayPony-aarch64.AppImage`, and
-`RelayPony-windows.msi` through `/releases/latest/download/…`, so every release must attach its assets
+`RelayPony-linux-arm64.deb`, `RelayPony-linux-aarch64.tar.gz`, `RelayPony-aarch64.AppImage`,
+`RelayPony-windows.msi`, and `RelayPony-windows-portable.zip` through `/releases/latest/download/…`, so every release must attach its assets
 under exactly those names.
 
 Bump `packageVersion` in `build.gradle.kts` before tagging a new version.
@@ -24,7 +24,8 @@ CI checks out submodules recursively, so an unpushed or stale pin fails there, n
 
 Push a version tag. `.github/workflows/release.yml` builds the `.deb`, portable `.tar.gz`, and
 `.AppImage` on both an x86_64 (`ubuntu-latest`) and an arm64 (`ubuntu-24.04-arm`) runner, plus the
-`.msi` on a Windows runner, then creates the GitHub Release with those seven assets. CI never signs or
+`.msi` and the portable `.zip` on a Windows runner, then creates the GitHub Release with those eight
+assets. The `.dmg` from step 2 makes nine. CI never signs or
 notarizes, so no repository secrets are needed.
 
 ```sh
@@ -109,13 +110,29 @@ gradlew.bat packageMsi
 The unsigned installer lands at `build\compose\binaries\main\msi\RelayPony-<version>.msi`. It is not
 code-signed, so Windows SmartScreen warns on first run — users click **More info -> Run anyway**.
 
+### Windows portable (`.zip`)
+
+The portable copy is the app image with one extra file. `portable.txt` next to `RelayPony.exe` tells
+the app to keep its identity, paired devices and settings in a `data` folder beside the exe, where
+the installer version uses `%APPDATA%\relaypony`. Build it after the `.msi`, so the marker never
+ends up inside the installer:
+
+```bat
+gradlew.bat createDistributable
+copy packaging\windows\portable.txt build\compose\binaries\main\app\RelayPony\portable.txt
+powershell Compress-Archive -Path build\compose\binaries\main\app\RelayPony -DestinationPath RelayPony-windows-portable.zip
+```
+
+The zip needs nothing installed: it carries its own Java runtime. If the folder is somewhere the app
+can't write, it falls back to `%APPDATA%\relaypony` so it still starts.
+
 ### Publishing entirely by hand (no CI)
 
-If you build all five on their own machines, attach them under the stable names in one shot:
+If you build them all on their own machines, attach them under the stable names in one shot:
 
 ```sh
 gh release create v2.0.2 \
   RelayPony-macOS.dmg RelayPony-linux.deb RelayPony-linux-x86_64.tar.gz \
-  RelayPony-x86_64.AppImage RelayPony-windows.msi \
+  RelayPony-x86_64.AppImage RelayPony-windows.msi RelayPony-windows-portable.zip \
   --repo norsehorse-dev/RelayPonyDesktop --title "RelayPony Desktop 2.0.2" --generate-notes
 ```

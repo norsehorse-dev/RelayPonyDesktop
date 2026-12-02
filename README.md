@@ -42,13 +42,17 @@ RelayPonyAndroid checkout, pass `-Prelaypony.androidDir=/path/to/RelayPonyAndroi
 ## Native installers
 
 ```sh
-./gradlew packageDmg               # macOS → build/compose/binaries/main/dmg/RelayPony-4.0.0.dmg
-./gradlew packageDeb               # Linux → build/compose/binaries/main/deb/relaypony_4.0.0_*.deb
+./gradlew packageDmg               # macOS → build/compose/binaries/main/dmg/RelayPony-5.0.0.dmg
+./gradlew packageDeb               # Linux → build/compose/binaries/main/deb/relaypony_5.0.0_*.deb
 ./gradlew packageDistributionForCurrentOS
 ```
 
 jpackage builds an installer only for the OS it runs on, so build the `.dmg` on macOS and the
 `.deb` on a Linux host. The Java runtime is bundled into each installer — users need no separate JDK.
+
+Windows also gets a portable zip, `RelayPony-windows-portable.zip`: unzip it anywhere and run
+`RelayPony.exe`, with nothing installed. It keeps its identity, paired devices and settings in a
+`data` folder beside the exe, so the folder can live on a USB stick. `RELEASING.md` has the build steps.
 
 ## Security
 

@@ -2,14 +2,18 @@ name: Release
 
 # Cut a release by pushing a version tag:
 #   git tag v2.0.2 && git push origin v2.0.2
-# Builds the Linux installers (.deb, .tar.gz, .AppImage) and the Windows .msi, then publishes the
-# GitHub Release. CI does NOT sign or notarize: the macOS .dmg is notarized on a Mac and uploaded to
+# Builds the Linux installers (.deb, .tar.gz, .AppImage), the Windows .msi and the portable Windows
+# zip, then publishes the GitHub Release. CI does NOT sign or notarize: the macOS .dmg is notarized on a Mac and uploaded to
 # the release afterward (see RELEASING.md). No repository secrets are required.
+
+# To try the installers before tagging, run this workflow by hand from the Actions tab on any
+# branch: it builds everything and keeps the files as run artifacts, and skips the publish step.
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 jobs:
   linux:
@@ -115,7 +119,7 @@ jobs:
             RelayPony-aarch64.AppImage
 
   windows:
-    name: msi (Windows)
+    name: msi + portable zip (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -146,13 +150,27 @@ jobs:
         run: |
           ./gradlew.bat packageMsi
           Copy-Item build/compose/binaries/main/msi/RelayPony-*.msi RelayPony-windows.msi
+      # The portable copy: the same app image the installer wraps, zipped, with the marker file
+      # that tells the app to keep its data in a "data" folder beside the exe. Built after the msi
+      # so the marker can never end up inside the installer.
+      - name: Build portable zip
+        shell: pwsh
+        run: |
+          ./gradlew.bat createDistributable
+          $app = 'build/compose/binaries/main/app/RelayPony'
+          if (-not (Test-Path "$app/RelayPony.exe")) { Get-ChildItem build/compose/binaries/main/app -Recurse -Depth 2; throw "RelayPony.exe not found in $app" }
+          Copy-Item packaging/windows/portable.txt "$app/portable.txt"
+          Compress-Archive -Path $app -DestinationPath RelayPony-windows-portable.zip
       - uses: actions/upload-artifact@v4
         with:
           name: msi
-          path: RelayPony-windows.msi
+          path: |
+            RelayPony-windows.msi
+            RelayPony-windows-portable.zip
 
   release:
     name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, linux-arm, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -173,6 +191,7 @@ jobs:
             artifacts/linux-arm/RelayPony-linux-aarch64.tar.gz \
             artifacts/linux-arm/RelayPony-aarch64.AppImage \
             artifacts/msi/RelayPony-windows.msi \
+            artifacts/msi/RelayPony-windows-portable.zip \
             --repo "${{ github.repository }}" \
             --title "RelayPony Desktop ${{ github.ref_name }}" \
             --generate-notes

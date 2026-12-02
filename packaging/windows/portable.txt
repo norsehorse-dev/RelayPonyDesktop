@@ -1,0 +1,11 @@
+RelayPony portable
+
+This file marks the folder as a portable copy of RelayPony. While it sits next to
+RelayPony.exe, the app keeps its identity, paired devices and settings in the "data"
+folder here, and nothing in your Windows user profile.
+
+Move or copy the whole folder, "data" included, and RelayPony comes with it as the
+same device. Delete this file and the app uses your user profile, like the installer
+version does.
+
+Received files still go to Downloads\RelayPony.

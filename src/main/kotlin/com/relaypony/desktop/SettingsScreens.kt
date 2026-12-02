@@ -46,6 +46,9 @@ private object Links {
     const val VAULTPONY = "https://vaultpony.app"
     const val PASSPONY = "https://passpony.app"
     const val SCRUBPONY = "https://scrubpony.app"
+    const val HASHPONY = "https://hashpony.app"
+    const val STEGPONY = "https://stegpony.app"
+    const val TAPPONY = "https://tappony.app"
     const val REPO = "https://github.com/norsehorse-dev/RelayPonyDesktop"
     const val CORE_REPO = "https://github.com/norsehorse-dev/RelayPonyCore"
     const val RELAY_REPO = "https://github.com/norsehorse-dev/RelayPony-Relay"
@@ -95,6 +98,9 @@ fun SettingsScreen(c: DesktopController, themeMode: ThemeMode, onThemeChange: (T
             Triple("set_more_vaultpony", "set_more_vaultpony_d", Links.VAULTPONY),
             Triple("set_more_passpony", "set_more_passpony_d", Links.PASSPONY),
             Triple("set_more_scrubpony", "set_more_scrubpony_d", Links.SCRUBPONY),
+            Triple("set_more_hashpony", "set_more_hashpony_d", Links.HASHPONY),
+            Triple("set_more_stegpony", "set_more_stegpony_d", Links.STEGPONY),
+            Triple("set_more_tappony", "set_more_tappony_d", Links.TAPPONY),
             Triple("set_more_family_t", "set_more_family_d", Links.PONY_FAMILY),
             Triple("d_more_appsrc_t", "d_more_appsrc_d", Links.REPO),
             Triple("set_more_core_t", "set_more_core_d", Links.CORE_REPO),
@@ -257,6 +263,7 @@ fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Uni
             Button(enabled = relayField.trim() != c.relayServer, onClick = { c.setRelay(relayField) }) { Text(tr("set_relay_save")) }
             TextButton(enabled = c.relayServer.isNotEmpty(), onClick = { relayField = ""; c.setRelay("") }) { Text(tr("set_relay_reset")) }
         }
+        Text(tr("set_relay_change_warning"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         Text(
             tr(
                 when (c.relayHasMailboxes) {

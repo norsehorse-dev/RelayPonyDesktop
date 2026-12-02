@@ -55,6 +55,9 @@ fun SendToDialog(c: DesktopController, onPair: () -> Unit) {
             if (isEmpty() && targets.size == 1) add(targets[0].recipientHandle)
         }
     }
+    var query by remember { mutableStateOf("") }
+    val searchable = targets.size >= DEVICE_SEARCH_MIN
+    val shown = if (searchable) targets.filter { matchesDeviceQuery(query, it.name, c.givenName(it.recipientHandle) ?: "") } else targets
     val close = { c.sendToOpen = false }
     AlertDialog(
         onDismissRequest = close,
@@ -71,7 +74,8 @@ fun SendToDialog(c: DesktopController, onPair: () -> Unit) {
                 } else if (targets.none { it.recipientHandle in nearby } && c.reachableAt.isNotEmpty()) {
                     Text(tr("sendto_isolation"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                targets.forEach { device ->
+                if (searchable) DeviceSearchField(query, { query = it })
+                shown.forEach { device ->
                     val h = device.recipientHandle
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -82,7 +86,7 @@ fun SendToDialog(c: DesktopController, onPair: () -> Unit) {
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(device.name, style = MaterialTheme.typography.bodyLarge)
-                            Text(tr(if (h in nearby) "sendto_nearby" else "sendto_internet"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tr(if (h in nearby) "sendto_nearby" else if (c.lanOnly) "sendto_not_here" else "sendto_internet"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     ListDivider()

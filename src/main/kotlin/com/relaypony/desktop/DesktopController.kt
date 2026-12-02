@@ -107,11 +107,33 @@ class DesktopController {
         override fun requirePq(): Boolean = settings.requirePq
     }
 
-    /** A key message goes to the peer's inbox on its relay when there is a route, and over the
-     *  LAN when the peer is in sight. No probe: this runs often. */
+    /**
+     * Local network only (as on the phones since 4.2). While on, this computer makes no relay or
+     * STUN connection at all: no inbox polling, no relay feature check, no word codes, no internet
+     * sends, and pairing and unpairing notices travel over the LAN alone.
+     */
+    var lanOnly by mutableStateOf(settings.lanOnly); private set
+
+    fun setLanOnlySetting(on: Boolean) {
+        if (on == lanOnly) return
+        settings.lanOnly = on
+        lanOnly = on
+        if (on) {
+            wan.holdPolling(false)
+            wan.stopReceiving()
+            relayHasMailboxes = null
+            relayKnown = null
+        } else {
+            checkRelayFeatures()
+            if (wantsReceiving) wan.startReceiving()
+        }
+    }
+
+    /** A key message goes to the peer's inbox on its relay when there is a route and relays are
+     *  allowed, and over the LAN when the peer is in sight. No probe: this runs often. */
     private fun sendPqMessage(peer: String, payload: ByteArray) {
         val route = routes.get(peer)
-        if (route != null) {
+        if (!settings.lanOnly && route != null) {
             background("relaypony-pq-send") { runCatching { relayClient(route.relay).mboxSend(route.inboxId, payload) } }
         }
         deliverPairOverLan(peer, payload, probe = false)
@@ -186,13 +208,14 @@ class DesktopController {
         relayClients.getOrPut(normalized) { RelayClient(RelayUrls.base(normalized)) }
 
     private fun checkRelayFeatures() {
+        if (settings.lanOnly) return
         if (!relayCheckRunning.compareAndSet(false, true)) return
         val relay = myRelay
         background("relaypony-relay-info") {
             try {
                 val answer = relayClient(relay).hasMailboxes()
-                if (relay == RelayUrls.normalize(settings.relayServer)) relayKnown = answer
-                ui { if (relay == myRelay) relayHasMailboxes = answer }
+                if (relay == RelayUrls.normalize(settings.relayServer) && !settings.lanOnly) relayKnown = answer
+                ui { if (relay == myRelay && !lanOnly) relayHasMailboxes = answer }
             } finally {
                 relayCheckRunning.set(false)
             }
@@ -359,8 +382,11 @@ class DesktopController {
         routes = routes,
         mailer = { peer, relay, inboxId, payload ->
             // Both paths, always: the relay reaches a peer anywhere, the LAN reaches one with no
-            // internet at all. The receiver handles whichever copy lands first.
-            background("relaypony-pair-send") { runCatching { relayClient(relay).mboxSend(inboxId, payload) } }
+            // internet at all. The receiver handles whichever copy lands first. Local network
+            // only: the LAN copy alone.
+            if (!settings.lanOnly) {
+                background("relaypony-pair-send") { runCatching { relayClient(relay).mboxSend(inboxId, payload) } }
+            }
             deliverPairOverLan(peer, payload)
         },
         pq = pqExchange,
@@ -379,6 +405,7 @@ class DesktopController {
         onUnpinned = { handle -> afterUnpin(handle) },
         newWordCode = { WordCodePairing(PakeDetails(myHandle, deviceName, settings.inboxId, myRelay), { relay -> relayClient(relay) }) },
         relayHasMailboxes = { relayHasMailboxes },
+        lanOnly = { lanOnly },
         pinWordCodePeer = { peer ->
             trust.pin(peer.handle, peer.name)
             routes.put(peer.handle, PeerRoute(peer.inboxId, peer.relay))
@@ -390,7 +417,7 @@ class DesktopController {
         if (relayServer.isNotEmpty()) RelayConfig.baseUrl = RelayUrls.base(myRelay)
         pairingService.onEvent = { ev -> pairing.onEvent(ev) }
         wan.hooks = object : WanTransfer.InboxHooks {
-            override fun myInbox(): String? = if (relayKnown != false) settings.inboxId else null
+            override fun myInbox(): String? = if (relayKnown != false && !settings.lanOnly) settings.inboxId else null
             override fun relayUsable(): Boolean {
                 if (relayKnown == null) checkRelayFeatures()
                 return relayKnown != false
@@ -399,7 +426,7 @@ class DesktopController {
             override fun route(peer: String): PeerRoute? = routes.get(peer)
             override fun clientFor(relay: String): RelayClient = relayClient(relay)
             override fun announcement(peer: String): ByteArray? =
-                if (relayKnown != false && trust.isPinned(peer)) pairingService.inboxAnnouncement(peer) else null
+                if (relayKnown != false && !settings.lanOnly && trust.isPinned(peer)) pairingService.inboxAnnouncement(peer) else null
             override fun peerUsesMyInbox(peer: String): Boolean = settings.peerUsesMyInbox(peer)
             override fun markPeerUsesMyInbox(peer: String) { debug("${peer.take(16)} reached this computer through its inbox"); settings.markPeerUsesMyInbox(peer) }
         }
@@ -436,7 +463,7 @@ class DesktopController {
 
     /** Pairing needs the LAN listener and inbox polling even if the user paused receiving. */
     private fun setPairListening(on: Boolean) {
-        wan.holdPolling(on)
+        wan.holdPolling(on && !settings.lanOnly)
         if (on) {
             if (server == null) {
                 startListener()
@@ -488,7 +515,7 @@ class DesktopController {
         val route = routes.get(handle)
         pairingService.forget(handle)
         if (unpairMsg != null) {
-            if (route != null) {
+            if (route != null && !settings.lanOnly) {
                 background("relaypony-unpair") { runCatching { relayClient(route.relay).mboxSend(route.inboxId, unpairMsg) } }
             }
             deliverPairOverLan(handle, unpairMsg)
@@ -502,6 +529,19 @@ class DesktopController {
         settings.forgetInboxUser(handle)
         refreshPaired()
         pqRevision++
+    }
+
+    /** The name a paired device gave for itself, whatever it is called here. */
+    fun givenName(handle: String): String? = trust.givenName(handle)
+
+    /**
+     * Give a paired device a name that only this computer uses; blank goes back to the name the
+     * device gave. Trust stays keyed on the handle, so a nickname changes labels and nothing else.
+     */
+    fun renameDevice(handle: String, nickname: String) {
+        val clean = nickname.trim().take(MAX_DEVICE_NAME)
+        trust.rename(handle, if (clean == trust.givenName(handle)) "" else clean)
+        refreshPaired()
     }
 
     /** Rename this device: persist, refresh the QR, and re-announce if live. */
@@ -634,7 +674,7 @@ class DesktopController {
         wantsReceiving = true
         pairStartedListener = false
         startListener()
-        wan.startReceiving()
+        if (!settings.lanOnly) wan.startReceiving()
     }
 
     /** The Receive switch, off. In-flight transfers finish; new ones are not accepted. */
@@ -878,7 +918,7 @@ class DesktopController {
         val nearby = handles.associateWith { h -> peers.firstOrNull { it.recipientHandle == h } }
         val legs = handles.distinct().mapNotNull { h ->
             val device = trust.get(h) ?: return@mapNotNull null
-            SendLeg(h, device.name, if (nearby[h] != null) SendRoute.NEARBY else SendRoute.INTERNET, LegState.CONNECTING)
+            SendLeg(h, device.name, if (nearby[h] != null || lanOnly) SendRoute.NEARBY else SendRoute.INTERNET, LegState.CONNECTING)
         }
         if (legs.isEmpty()) return
         batchFiles = files
@@ -913,7 +953,12 @@ class DesktopController {
 
     private fun startLeg(handle: String, nearby: DesktopDiscovery.Peer?, files: List<OutgoingFile>) {
         if (nearby != null) {
-            sendLan(nearby, files, fallBackToInternet = true)
+            sendLan(nearby, files, fallBackToInternet = !lanOnly)
+        } else if (lanOnly) {
+            // No internet route to fall back to: say why instead of trying the relay.
+            updateLeg(handle) {
+                it.copy(route = SendRoute.NEARBY, state = LegState.FAILED, progress = null, error = I18n.t("xfer_lan_only", it.name))
+            }
         } else {
             updateLeg(handle) { it.copy(route = SendRoute.INTERNET, state = LegState.CONNECTING, progress = null, error = null) }
             wan.sendWAN(files, handle, deviceName, myHandle)
@@ -926,7 +971,7 @@ class DesktopController {
         if (leg.active || batchFiles.isEmpty()) return
         val nearby = peers.firstOrNull { it.recipientHandle == handle }
         updateLeg(handle) {
-            it.copy(route = if (nearby != null) SendRoute.NEARBY else SendRoute.INTERNET, state = LegState.CONNECTING, progress = null, error = null, refused = false)
+            it.copy(route = if (nearby != null || lanOnly) SendRoute.NEARBY else SendRoute.INTERNET, state = LegState.CONNECTING, progress = null, error = null, refused = false)
         }
         startLeg(handle, nearby, batchFiles)
     }
@@ -1304,6 +1349,7 @@ class DesktopController {
 
     private companion object {
         const val TAG_MEMORY_MS = 20 * 60 * 1000L
+        const val MAX_DEVICE_NAME = 64
         /** How long a LAN send waits for an unfinished key exchange before it fails with a message. */
         const val PQ_WAIT_MS = 4_000L
         const val MAX_REQUESTS = 10

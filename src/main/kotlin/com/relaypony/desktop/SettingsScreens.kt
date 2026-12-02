@@ -70,6 +70,8 @@ fun SettingsScreen(c: DesktopController, themeMode: ThemeMode, onThemeChange: (T
 
         SectionHeader(tr("set_this_device"))
         ListRow(tr("set_name", c.deviceName), onClick = { renaming = true })
+        ListDivider()
+        SwitchRow(tr("set_lan_only_title"), tr("set_lan_only_detail"), c.lanOnly) { c.setLanOnlySetting(it) }
 
         SectionHeader(tr("set_help_header"))
         ListRow(tr("set_help_faq_t"), tr("set_help_faq_d"), onClick = { openLink(Links.SUPPORT) })
@@ -188,6 +190,8 @@ private enum class BackupAction(val titleKey: String, val helpKey: String, val a
 fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Unit) {
     var byAddress by remember { mutableStateOf(false) }
     var unpairing by remember { mutableStateOf<PinnedDevice?>(null) }
+    var renamingDevice by remember { mutableStateOf<PinnedDevice?>(null) }
+    var deviceQuery by remember { mutableStateOf("") }
     var rotating by remember { mutableStateOf(false) }
     var backup by remember { mutableStateOf<Pair<BackupAction, File>?>(null) }
     var relayField by remember(c.relayServer) { mutableStateOf(c.relayServer) }
@@ -207,11 +211,18 @@ fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Uni
             TextButton(onClick = onPair) { Text(tr("send_pair_new")) }
         }
         val pqRevision = c.pqRevision
-        c.pairedDevices.forEachIndexed { i, device ->
+        if (c.pairedDevices.size >= DEVICE_SEARCH_MIN) DeviceSearchField(deviceQuery, { deviceQuery = it })
+        val shownDevices = c.pairedDevices.filter {
+            c.pairedDevices.size < DEVICE_SEARCH_MIN || matchesDeviceQuery(deviceQuery, it.name, c.givenName(it.recipientHandle) ?: "")
+        }
+        shownDevices.forEachIndexed { i, device ->
             if (i > 0) ListDivider()
             val pqStatus = tr(if (pqRevision >= 0 && c.isPostQuantum(device.recipientHandle)) "set_paired_pq" else "set_paired_not_pq")
             ListRow(device.name, device.recipientHandle.take(20) + "… · " + pqStatus, trailing = {
-                TextButton(onClick = { unpairing = device }) { Text(tr("set_paired_remove")) }
+                Row {
+                    TextButton(onClick = { renamingDevice = device }) { Text(tr("set_paired_rename")) }
+                    TextButton(onClick = { unpairing = device }) { Text(tr("set_paired_remove")) }
+                }
             })
         }
 
@@ -289,6 +300,22 @@ fun AdvancedScreen(c: DesktopController, onPair: () -> Unit, onDirect: () -> Uni
     }
 
     if (byAddress) SendByAddressDialog(c) { byAddress = false }
+    renamingDevice?.let { device ->
+        val given = c.givenName(device.recipientHandle) ?: device.name
+        var draft by remember(device.recipientHandle) { mutableStateOf(device.name) }
+        AlertDialog(
+            onDismissRequest = { renamingDevice = null },
+            title = { Text(tr("set_rename_title", given)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(value = draft, onValueChange = { draft = it.take(64) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(tr("set_rename_help", given), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(onClick = { c.renameDevice(device.recipientHandle, draft); renamingDevice = null }) { Text(tr("set_relay_save")) } },
+            dismissButton = { TextButton(onClick = { renamingDevice = null }) { Text(tr("pair_cancel")) } },
+        )
+    }
     unpairing?.let { device ->
         AlertDialog(
             onDismissRequest = { unpairing = null },

@@ -504,7 +504,10 @@ private fun cmdPair(args: List<String>) {
         trust = trust,
         routes = routes,
         mailer = { peer, r, inboxId, payload ->
-            Thread { runCatching { RelayClient(RelayUrls.base(r)).mboxSend(inboxId, payload) } }.apply { isDaemon = true; start() }
+            // Local network only: the LAN copy alone.
+            if (!settings.lanOnly) {
+                Thread { runCatching { RelayClient(RelayUrls.base(r)).mboxSend(inboxId, payload) } }.apply { isDaemon = true; start() }
+            }
             Thread {
                 runCatching {
                     finder.probe(1500) { p ->
@@ -557,7 +560,7 @@ private fun cmdPair(args: List<String>) {
 
     // The relay copy: poll this device's inbox.
     Thread {
-        val mailboxes = relay.hasMailboxes() != false
+        val mailboxes = !settings.lanOnly && relay.hasMailboxes() != false
         if (!mailboxes) System.err.println("(The relay has no private inboxes, so pairing works over this network only.)")
         while (mailboxes && done.count > 0) {
             runCatching { relay.mboxPoll(settings.inboxId) }.getOrNull()?.forEach { blob ->

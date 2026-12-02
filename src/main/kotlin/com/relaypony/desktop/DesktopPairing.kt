@@ -34,6 +34,8 @@ class DesktopPairing(
     private val newWordCode: () -> WordCodePairing,
     /** Whether this device's relay has mailboxes and nameplates (relay 2.0), null if unknown. */
     private val relayHasMailboxes: () -> Boolean?,
+    /** Local network only: word codes need the relay, so they are refused while it is on. */
+    private val lanOnly: () -> Boolean = { false },
     /** Pin a device that a word code paired, with its relay route. */
     private val pinWordCodePeer: (PakeDetails) -> Unit,
 ) {
@@ -195,6 +197,10 @@ class DesktopPairing(
 
     /** Side A: get a code from this device's relay, show it, and wait for the other device. */
     fun showWordCode() {
+        if (lanOnly()) {
+            word = WordCode.Failed(I18n.t("pair_word_lan_only"))
+            return
+        }
         if (relayHasMailboxes() == false) {
             word = WordCode.Failed(I18n.t("word_relay_old"))
             return
@@ -224,6 +230,10 @@ class DesktopPairing(
 
     /** Side B: pair with a code read from the other device. [relay] is blank for the default relay. */
     fun enterWordCode(code: String, relay: String) {
+        if (lanOnly()) {
+            word = WordCode.Failed(I18n.t("pair_word_lan_only"))
+            return
+        }
         val gen = ++wordGen
         wordCancelled = false
         word = WordCode.Working

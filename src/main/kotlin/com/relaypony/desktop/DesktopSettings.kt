@@ -59,6 +59,11 @@ class DesktopSettings(private val file: File = File(Config.configDir, "settings.
         get() = get(KEY_ACCEPT_UNPAIRED) == "true"
         set(value) = put(KEY_ACCEPT_UNPAIRED, value.toString())
 
+    /** Local network only: no relay or internet connection of any kind (issue #4 on the Android repo). */
+    var lanOnly: Boolean
+        get() = get(KEY_LAN_ONLY) == "true"
+        set(value) = put(KEY_LAN_ONLY, value.toString())
+
     /** Only send to and receive from paired devices whose pairing is post-quantum (5.0). */
     var requirePq: Boolean
         get() = get(KEY_REQUIRE_PQ) == "true"
@@ -94,6 +99,7 @@ class DesktopSettings(private val file: File = File(Config.configDir, "settings.
         const val KEY_INBOX = "inbox_id"
         const val KEY_ACCEPT_UNPAIRED = "accept_unpaired"
         const val KEY_REQUIRE_PQ = "require_pq"
+        const val KEY_LAN_ONLY = "lan_only"
         const val KEY_INBOX_USERS = "inbox_users"
     }
 }

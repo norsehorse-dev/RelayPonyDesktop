@@ -18,6 +18,10 @@ internal fun cmdPairWords(showCode: Boolean, code: String?, relayArg: String?) {
     val trust = FileTrustStore(Config.trustFile)
     val routes = FilePeerRouteStore()
     val settings = DesktopSettings()
+    if (settings.lanOnly) {
+        System.err.println("Word codes go through the relay, so they are off while Local network only is on. Use `relaypony pair` for a QR code.")
+        kotlin.system.exitProcess(1)
+    }
     val myRelay = RelayUrls.normalize(settings.relayServer)
     val clients = HashMap<String, RelayClient>()
     val wc = WordCodePairing(PakeDetails(myHandle, Config.loadName(), settings.inboxId, myRelay), { r ->

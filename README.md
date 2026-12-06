@@ -26,7 +26,8 @@ Compose UI, the CLI, jmdns discovery, and the file-backed identity, trust and se
 
 ## Build & run
 
-Requires a JDK 17 or newer and [rustup](https://rustup.rs): the build compiles the word-code
+Requires JDK 17 and [rustup](https://rustup.rs). The build pins a Java 17 toolchain, so a newer JDK
+on its own is not enough, though a 17 installed beside it is found automatically. The build compiles the word-code
 pairing core (RelayPonyPake, Rust) for your OS, using the toolchain the crate pins. Clone with the
 submodules:
 

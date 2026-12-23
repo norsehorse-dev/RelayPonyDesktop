@@ -98,5 +98,12 @@ internal class PqSupport(
     companion object {
         /** REFUSE reason: this device only takes post-quantum transfers from that sender. */
         const val REFUSE_PQ = "pq"
+
+        /**
+         * REFUSE reason (5.0.2): the receiver can't write to the folder it saves in. Senders older
+         * than this show any reason but [REFUSE_PQ] as "not paired", which is the wrong cause but
+         * still a failed send. Without it they show the file as sent.
+         */
+        const val REFUSE_FOLDER = "folder"
     }
 }

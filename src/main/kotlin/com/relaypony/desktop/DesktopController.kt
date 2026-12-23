@@ -58,7 +58,7 @@ class DesktopController {
     private val trust = FileTrustStore(Config.trustFile)
     private val routes = FilePeerRouteStore()
     private val settings = DesktopSettings()
-    private val inbox = Config.defaultInbox()
+    private val inbox = ReceiveFolder.dir
 
     /** RELAYPONY_DEBUG=1: a timestamped trace of internet transfers on stderr, for tracking a failure. */
     private val debugOn = System.getenv("RELAYPONY_DEBUG") == "1"
@@ -75,6 +75,8 @@ class DesktopController {
     /** The age identity with the hybrid key attached, so everything this computer opens (inbox
      *  messages, PAIR frames, transfers) may be sealed to either key. */
     private val identity = pq.identity
+
+    init { StartupTrace.mark("keys loaded") }
 
     /** Exchanges hybrid keys with every paired device that answers. Event thread only. */
     private val pqExchange: PqExchange = pq.exchange
@@ -125,7 +127,7 @@ class DesktopController {
             relayKnown = null
         } else {
             checkRelayFeatures()
-            if (wantsReceiving) wan.startReceiving()
+            if (wantsReceiving && !inboxBlocked) wan.startReceiving()
         }
     }
 
@@ -168,6 +170,72 @@ class DesktopController {
     private fun fail(textKey: String, t: Throwable, vararg args: Any?) {
         debug("$textKey: $t")
         problem = Problem(I18n.t(textKey, *args), t.message ?: t.javaClass.name)
+    }
+
+    // ---- The folder received files go to (issue #5) ----
+
+    /**
+     * True while that folder can't be written to: its drive is unplugged, or Windows won't let the
+     * app write there. This computer takes no files while it is. A sender on the network is
+     * refused at the handshake, the one point where a sender listens for an answer, and internet
+     * receiving stops as if the Receive switch were off. Anything later would show as sent there
+     * and never arrive here.
+     */
+    var inboxBlocked by mutableStateOf(!ReceiveFolder.usable(inbox)); private set
+
+    /** Where received files go, for messages. */
+    val inboxPath: String get() = inbox.path
+
+    /** What went wrong with the last receive that didn't finish, until one does or it's dismissed. */
+    var receiveProblem by mutableStateOf<Problem?>(null)
+
+    private val inboxWatched = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Test the folder, and show and act on the answer. Any thread but the event thread. */
+    private fun checkInbox(): Boolean {
+        val ok = ReceiveFolder.usable(inbox)
+        ui { applyInboxState(blocked = !ok) }                   // before the watcher can post "writable"
+        if (!ok) watchInbox()
+        return ok
+    }
+
+    /** While the folder is out of reach, look for it every few seconds, so plugging the drive back
+     *  in is all it takes. */
+    private fun watchInbox() {
+        if (!inboxWatched.compareAndSet(false, true)) return
+        background("relaypony-inbox-watch") {
+            while (!ReceiveFolder.usable(inbox)) Thread.sleep(INBOX_RETRY_MS)
+            inboxWatched.set(false)
+            ui { applyInboxState(blocked = false) }
+        }
+    }
+
+    private fun applyInboxState(blocked: Boolean) {
+        if (blocked == inboxBlocked) return
+        debug("receive folder ${inbox.path}: ${if (blocked) "can't be written to" else "writable again"}")
+        inboxBlocked = blocked
+        if (blocked) {
+            wan.stopReceiving()
+        } else {
+            loadReceived()
+            if (wantsReceiving && !lanOnly) wan.startReceiving()
+        }
+    }
+
+    /** A receive that was under way failed: keep the reason where the user can find it. */
+    private fun noteReceiveFailure(reason: String) = ui {
+        receiveProblem = Problem(I18n.t("st_receive_interrupted"), "$reason\n${inbox.path}")
+    }
+
+    /** List what is in the folder, newest first, with who sent it where that is known. */
+    private fun loadReceived() {
+        val known = receivedLog.all()
+        received.clear()
+        (inbox.listFiles()?.filter { it.isFile && !it.name.startsWith(".") } ?: emptyList())
+            .map { f -> known[f.path]?.let { ReceivedItem(f, it.from, it.atMs) } ?: ReceivedItem(f, "", f.lastModified()) }
+            .sortedByDescending { it.atMs }
+            .forEach { received.add(it) }
+        receivedLog.retain(received.map { it.file.path }.toSet())
     }
 
     /** "192.168.1.24:45789  (wlan0)" per interface, so a stuck user always has an address to type. */
@@ -337,7 +405,14 @@ class DesktopController {
             debug("send ${peer.take(16)}: $sent / $total bytes")
             updateLeg(peer) { if (it.route != SendRoute.NEARBY && it.active) it.copy(progress = sent.toFloat() / total) else it }
         }
-        onReceiveStatus = { st -> debug("receive: ${st.kind}${st.arg?.let { " ($it)" } ?: ""}"); wanReceiveStatus = wanStatusText(st) }
+        onReceiveStatus = { st ->
+            debug("receive: ${st.kind}${st.arg?.let { " ($it)" } ?: ""}")
+            wanReceiveStatus = wanStatusText(st)
+            if (st.kind == WanStatusKind.RECEIVE_FAILED) {
+                noteReceiveFailure(st.arg ?: "no reason given")
+                background("relaypony-inbox-check") { checkInbox() }
+            }
+        }
         onReceived = { batch -> recordWanReceived(batch) }
     }
 
@@ -417,7 +492,12 @@ class DesktopController {
         if (relayServer.isNotEmpty()) RelayConfig.baseUrl = RelayUrls.base(myRelay)
         pairingService.onEvent = { ev -> pairing.onEvent(ev) }
         wan.hooks = object : WanTransfer.InboxHooks {
-            override fun myInbox(): String? = if (relayKnown != false && !settings.lanOnly) settings.inboxId else null
+            override fun myInbox(): String? {
+                // Asked on every poll, off the event thread. An internet sender can't be refused, so
+                // notice a drive that has gone before a transfer arrives for it.
+                if (!inboxWatched.get() && !inbox.isDirectory) checkInbox()
+                return if (relayKnown != false && !settings.lanOnly) settings.inboxId else null
+            }
             override fun relayUsable(): Boolean {
                 if (relayKnown == null) checkRelayFeatures()
                 return relayKnown != false
@@ -436,12 +516,8 @@ class DesktopController {
             debug("paired ${d.name}: ${d.recipientHandle.take(16)}… route ${routes.get(d.recipientHandle)?.let { "inbox ${it.inboxId.take(8)}… on ${RelayUrls.base(it.relay)}" } ?: "none"}")
         }
         refreshPaired()
-        val known = receivedLog.all()
-        (inbox.listFiles()?.filter { it.isFile && !it.name.startsWith(".") } ?: emptyList())
-            .map { f -> known[f.path]?.let { ReceivedItem(f, it.from, it.atMs) } ?: ReceivedItem(f, "", f.lastModified()) }
-            .sortedByDescending { it.atMs }
-            .forEach { received.add(it) }
-        receivedLog.retain(received.map { it.file.path }.toSet())
+        // An unreachable folder lists as empty, and the log must not forget its senders over that.
+        if (inboxBlocked) watchInbox() else loadReceived()
         checkRelayFeatures()
         pqExchange.allowKeyChange = { !settings.requirePq }
         pqExchange.onEvent = { ev ->
@@ -454,6 +530,7 @@ class DesktopController {
         }
         // Pairs made before 5.0, and any exchange a lost message left unfinished.
         ui { trust.all().forEach { pqExchange.start(it.recipientHandle) } }
+        StartupTrace.mark("controller ready")
     }
 
     private fun pinnedName(handle: String): String = trust.get(handle)?.name ?: handle.take(12)
@@ -674,7 +751,7 @@ class DesktopController {
         wantsReceiving = true
         pairStartedListener = false
         startListener()
-        if (!settings.lanOnly) wan.startReceiving()
+        if (!settings.lanOnly && !inboxBlocked) wan.startReceiving()
     }
 
     /** The Receive switch, off. In-flight transfers finish; new ones are not accepted. */
@@ -703,6 +780,7 @@ class DesktopController {
             // The listener survives individual failed transfers; only closing the socket ends it.
             while (!srv.isClosed) {
                 val written = ArrayList<File>()
+                var accepted = false                            // past the gate, so a failure is worth showing
                 try {
                     var lastPost = 0L
                     val result = SocketTransfer.acceptOne(
@@ -719,7 +797,11 @@ class DesktopController {
                             }
                         },
                         limits = receiveLimits(),
-                        gate = { hello -> receiveGate(hello) },
+                        gate = { hello ->
+                            val refusal = receiveGate(hello) ?: if (checkInbox()) null else PqSupport.REFUSE_FOLDER
+                            accepted = refusal == null
+                            refusal
+                        },
                     ) { entry ->
                         val dest = uniqueFile(inbox, FileNames.sanitize(entry.name))
                         written.add(dest)
@@ -739,6 +821,10 @@ class DesktopController {
                     ui { receiveProgress = null }
                     if (srv.isClosed) break
                     ui { status = I18n.t("st_receive_interrupted") }
+                    if (accepted) {
+                        noteReceiveFailure("${e.javaClass.simpleName}: ${e.message}")
+                        checkInbox()
+                    }
                 }
             }
             if (server === srv) server = null
@@ -940,8 +1026,9 @@ class DesktopController {
             return
         }
         val files = staged.toList()
-        // We can't ask an undiscovered peer what it speaks, so use wire v1, the floor every build understands.
-        val peer = DesktopDiscovery.Peer(device.name, host.trim(), port, device.recipientHandle, maxWire = 1, source = "address")
+        // We can't ask an undiscovered peer what it speaks, but every version this one can pair with
+        // speaks v2, and a v1 sender is never told it was refused: the send looks like it worked.
+        val peer = DesktopDiscovery.Peer(device.name, host.trim(), port, device.recipientHandle, maxWire = WireProtocol.MAX_WIRE_VERSION, source = "address")
         batchFiles = files
         batch = OutgoingBatch(
             System.currentTimeMillis(), files.map { it.name }, files.sumOf { it.size },
@@ -1027,6 +1114,9 @@ class DesktopController {
                     }
                     error is RefusedException && error.reason == PqSupport.REFUSE_PQ -> updateLeg(h) {
                         it.copy(state = LegState.FAILED, error = I18n.t("xfer_refused_pq", it.name))
+                    }
+                    error is RefusedException && error.reason == PqSupport.REFUSE_FOLDER -> updateLeg(h) {
+                        it.copy(state = LegState.FAILED, error = I18n.t("d_refused_folder", it.name))
                     }
                     // It's there but doesn't have this device paired: no point trying the internet.
                     error is RefusedException -> updateLeg(h) {
@@ -1157,6 +1247,7 @@ class DesktopController {
         val items = files.filter { it.exists() }.map { ReceivedItem(it, from, now) }
         items.forEach { received.add(0, it); receivedLog.put(it.file.path, it.from, it.atMs) }
         receiveProgress = null
+        if (items.isNotEmpty()) receiveProblem = null
         if (items.isNotEmpty()) notice = I18n.t("st_received", items.size, from)
     }
 
@@ -1168,8 +1259,15 @@ class DesktopController {
         }
     }
 
-    /** Open Downloads/RelayPony, where received files land. */
-    fun openInbox() { runCatching { java.awt.Desktop.getDesktop().open(inbox) } }
+    /** Open the folder received files land in, or say why it won't open. */
+    fun openInbox() = background("relaypony-open-folder") {
+        if (checkInbox()) {
+            runCatching { java.awt.Desktop.getDesktop().open(inbox) }
+                .onFailure { e -> ui { fail("d_open_folder_failed", e, inbox.path) } }
+        } else {
+            ui { problem = Problem(I18n.t("d_open_folder_failed", inbox.path), null) }
+        }
+    }
 
     // ---- Language, first run, version ----
 
@@ -1183,8 +1281,7 @@ class DesktopController {
     fun replayOnboarding() { showOnboarding = true }
 
     /** The version jpackage stamps into installed builds; "dev" from ./gradlew run. */
-    val appVersion: String = System.getProperty("jpackage.app-version")
-        ?: DesktopController::class.java.`package`?.implementationVersion ?: "dev"
+    val appVersion: String = APP_VERSION
 
     // ---- Address book backup (paired devices only, no keypair) ----
 
@@ -1353,6 +1450,8 @@ class DesktopController {
         /** How long a LAN send waits for an unfinished key exchange before it fails with a message. */
         const val PQ_WAIT_MS = 4_000L
         const val MAX_REQUESTS = 10
+        /** How often an unreachable receive folder is looked for again. */
+        const val INBOX_RETRY_MS = 5_000L
         const val SEND_MAX_ATTEMPTS = 3
         const val SEND_RETRY_BASE_MS = 800L
     }

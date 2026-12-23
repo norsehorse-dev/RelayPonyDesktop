@@ -1,0 +1,82 @@
+# Runs the packaged Windows app the way issues #5, #7 and #8 describe, on the build machine.
+# Usage: pwsh packaging/windows/smoke-test.ps1 <app folder>, the folder that holds RelayPony.exe.
+# It points this user's Downloads folder at a temporary place, so run it on CI or in a VM only.
+param([Parameter(Mandatory)][string]$App)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$App = (Resolve-Path $App).Path
+$cli = Join-Path $App 'relaypony-cli.exe'
+$gui = Join-Path $App 'RelayPony.exe'
+$work = Join-Path ([IO.Path]::GetTempPath()) "relaypony-smoke-$PID"
+New-Item -ItemType Directory $work | Out-Null
+$env:APPDATA = Join-Path $work 'appdata'
+New-Item -ItemType Directory $env:APPDATA | Out-Null
+$script:failed = 0
+
+function Check($name, $ok, $detail = '') {
+  if ($ok) { Write-Host "ok    $name" } else { Write-Host "FAIL  $name  $detail"; $script:failed++ }
+}
+function Run([string[]]$arguments) {
+  $out = & $cli @arguments 2>&1 | Out-String
+  [pscustomobject]@{ Code = $LASTEXITCODE; Text = $out }
+}
+function Subsystem($exe) {
+  $b = [IO.File]::ReadAllBytes($exe)
+  [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 0x5C)
+}
+
+# #8: a console program beside the windowed one, with output and exit codes.
+Check 'relaypony-cli.exe is there' (Test-Path $cli)
+Check 'relaypony-cli.exe is a console program' ((Subsystem $cli) -eq 3)
+Check 'RelayPony.exe opens no terminal window' ((Subsystem $gui) -eq 2)
+$r = Run @('version');  Check 'version prints and exits 0' ($r.Code -eq 0 -and $r.Text -match 'RelayPony Desktop \d') $r.Text
+$r = Run @('selftest'); Check 'selftest exits 0' ($r.Code -eq 0 -and $r.Text -match 'OK:') $r.Text
+$r = Run @('nonsense'); Check 'unknown command exits 2' ($r.Code -eq 2) $r.Code
+$r = Run @('send', 'C:\no\such\file.txt', '--to', 'x'); Check 'missing file exits 2' ($r.Code -eq 2) $r.Code
+$file = Join-Path $work 'hello.txt'; Set-Content $file 'hello'
+$r = Run @('send', $file, '--to', 'Nobody'); Check 'unknown device exits 3' ($r.Code -eq 3) "$($r.Code) $($r.Text)"
+
+# #5: Downloads moved. The registry value is what Explorer's Location tab writes.
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+$id = '{374DE290-123F-4565-9164-39C4925E467B}'
+$before = (Get-Item $key).GetValue($id, $null, 'DoNotExpandEnvironmentNames')
+$moved = Join-Path $work 'Moved Downloads'
+$receiver = $null
+try {
+  New-Item -ItemType Directory $moved | Out-Null
+  Set-ItemProperty $key $id $moved -Type ExpandString
+  $log = Join-Path $work 'receive.log'
+  $receiver = Start-Process $cli -ArgumentList 'receive', '--port', '45999' -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
+  for ($i = 0; $i -lt 60 -and -not ((Test-Path $log) -and (Select-String -Quiet 'Listening on port' $log)); $i++) { Start-Sleep 1 }
+  $text = Get-Content $log -Raw
+  $portable = Test-Path (Join-Path $App 'portable.txt')
+  if ($portable) { Check 'portable copy ignores the moved folder' (-not $text.Contains((Join-Path $moved 'RelayPony'))) $text }
+  else { Check 'files go to the moved Downloads' ($text.Contains((Join-Path $moved 'RelayPony'))) $text }
+
+  # A refusal has to reach the sender: the receiver above doesn't take unpaired devices.
+  $handle = [regex]::Match($text, 'age1[a-z0-9]+').Value
+  $env:APPDATA = Join-Path $work 'appdata-sender'; New-Item -ItemType Directory $env:APPDATA | Out-Null
+  if (-not $portable) {
+    $r = Run @('send', $file, '--to', $handle, '--host', '127.0.0.1', '--port', '45999')
+    Check 'refused send exits 4' ($r.Code -eq 4) "$($r.Code) $($r.Text)"
+  }
+} finally {
+  if ($receiver) { Stop-Process -Id $receiver.Id -Force -ErrorAction SilentlyContinue }
+  if ($null -ne $before) { Set-ItemProperty $key $id $before -Type ExpandString } else { Remove-ItemProperty $key $id -ErrorAction SilentlyContinue }
+}
+
+# #7: startup, measured and printed. No limit yet, so a slow runner can't fail the build, and a
+# runner with no desktop just prints fewer lines.
+$env:RELAYPONY_DEBUG = '1'
+foreach ($n in 1..3) {
+  $trace = Join-Path $work "startup-$n.log"
+  $p = Start-Process $cli -ArgumentList 'gui' -RedirectStandardError $trace -RedirectStandardOutput "$trace.out" -PassThru -NoNewWindow
+  for ($i = 0; $i -lt 40 -and -not ((Test-Path $trace) -and (Select-String -Quiet 'first frame drawn' $trace)); $i++) { Start-Sleep 1 }
+  Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+  Start-Sleep 1
+  Write-Host "startup, run $n"
+  Select-String 'relaypony startup' $trace | ForEach-Object { Write-Host "  $($_.Line)" }
+}
+
+if ($script:failed) { throw "$($script:failed) check(s) failed" }
+Write-Host 'All checks passed.'

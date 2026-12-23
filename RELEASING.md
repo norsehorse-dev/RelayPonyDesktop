@@ -110,6 +110,11 @@ gradlew.bat packageMsi
 The unsigned installer lands at `build\compose\binaries\main\msi\RelayPony-<version>.msi`. It is not
 code-signed, so Windows SmartScreen warns on first run — users click **More info -> Run anyway**.
 
+`relaypony-cli.exe` (the console program for the command line) comes from `createDistributable`, and
+the `.msi` is built from that same app image. The release workflow installs the `.msi`, then runs
+`packaging/windows/smoke-test.ps1` against it and the portable copy: output, exit codes, a moved
+Downloads folder and startup times. The times are printed in the log of each step.
+
 ### Windows portable (`.zip`)
 
 The portable copy is the app image with one extra file. `portable.txt` next to `RelayPony.exe` tells

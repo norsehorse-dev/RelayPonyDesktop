@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -77,6 +78,7 @@ import java.io.File
 fun cmdGui() {
     setDockIcon()   // best-effort macOS dock icon while running
     I18n.init(DesktopSettings().lang)
+    StartupTrace.mark("settings loaded")
     application {
         val controller = remember { DesktopController() }
         var themeMode by remember { mutableStateOf(Config.loadTheme()) }
@@ -88,6 +90,12 @@ fun cmdGui() {
         ) {
             val dark = resolveDark(themeMode)
             LaunchedEffect(dark) { matchTitleBar(window, dark) }
+            LaunchedEffect(Unit) {
+                // The second frame starts once the first has been drawn.
+                withFrameNanos { }
+                withFrameNanos { }
+                StartupTrace.mark("first frame drawn")
+            }
             RelayPonyTheme(dark) {
                 AppShell(controller, themeMode) { mode ->
                     themeMode = mode

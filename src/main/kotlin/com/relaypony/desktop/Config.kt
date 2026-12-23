@@ -99,11 +99,4 @@ object Config {
             themeFile.writeText(mode.name)
         }
     }
-
-    /** Default inbox: ~/Downloads/RelayPony if Downloads exists, else ./received. */
-    fun defaultInbox(): File {
-        val downloads = File(System.getProperty("user.home"), "Downloads")
-        val dir = if (downloads.isDirectory) File(downloads, "RelayPony") else File("received")
-        return dir.apply { mkdirs() }
-    }
 }

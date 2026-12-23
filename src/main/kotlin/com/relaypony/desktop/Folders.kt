@@ -64,10 +64,8 @@ object FolderExtractor {
 
     fun isArchive(name: String): Boolean = name.lowercase().endsWith(".zip")
 
-    fun parentDir(): File {
-        val downloads = File(System.getProperty("user.home"), "Downloads")
-        return File(if (downloads.isDirectory) downloads else Config.defaultInbox(), "RelayPony")
-    }
+    /** The folder received files go to, or a RelayPony folder in it when it isn't called that. */
+    fun parentDir(): File = ReceiveFolder.dir.let { if (it.name == "RelayPony") it else File(it, "RelayPony") }
 
     fun extract(zip: File, archiveName: String): Result {
         FileZipSource(zip).use { source ->

@@ -71,7 +71,8 @@ internal fun cmdRelayCheck() {
     }
 
     println()
-    println(if (failures == 0) "All relay calls work from this computer." else "$failures step(s) failed. Paste this output to the developer.")
+    if (failures > 0) throw CliError(ExitCode.FAILED, "$failures step(s) failed. Paste this output to the developer.")
+    println("All relay calls work from this computer.")
 }
 
 private fun post(url: String, body: JSONObject): Pair<Int, String> {

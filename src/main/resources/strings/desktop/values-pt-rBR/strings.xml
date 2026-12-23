@@ -32,6 +32,8 @@
     <string name="d_imported_addresses">%1$d dispositivo(s) pareado(s) importado(s).</string>
     <string name="d_imported_identity">%1$d dispositivo(s) pareado(s) importado(s). Feche e abra o RelayPony de novo para passar a usar a identidade importada.</string>
     <string name="d_importing">Importando…</string>
+    <string name="d_inbox_blocked">O RelayPony não consegue salvar arquivos agora</string>
+    <string name="d_inbox_blocked_d">Não é possível gravar em %1$s. Se essa pasta estiver em outra unidade, verifique se ela está conectada. Até lá, este computador não aceita arquivos.</string>
     <string name="d_inbox_delete_msg">Excluir \"%1$s\"? Isso remove o arquivo da pasta RelayPony dentro de Downloads.</string>
     <string name="d_inbox_empty">Os arquivos que te enviarem aparecem aqui e na pasta RelayPony dentro de Downloads. Para começar, pareie com o outro dispositivo: clique no ícone de parear no topo.</string>
     <string name="d_mdns_failed">O mDNS não conseguiu fazer o anúncio. O beacon continua ativo, então outros dispositivos ainda podem encontrar este computador, e os endereços dele estão em Avançado.</string>
@@ -45,6 +47,7 @@
     <string name="d_ob_how_body">Os arquivos vão diretamente entre seus dispositivos, criptografados o tempo todo. Pareie uma vez escaneando um código QR ou digitando um código de palavras curto e depois envie na mesma rede ou pela internet.</string>
     <string name="d_ob_welcome_body">Envie arquivos diretamente entre seus dispositivos. Criptografado de ponta a ponta. Sem nuvem, sem conta.</string>
     <string name="d_open_folder">Abrir pasta</string>
+    <string name="d_open_folder_failed">Não foi possível abrir a pasta %1$s.</string>
     <string name="d_p2p_available">O Wi-Fi Direct está disponível.</string>
     <string name="d_p2p_checking">Verificando o suporte a Wi-Fi Direct…</string>
     <string name="d_p2p_connecting">Conectando a %1$s. Aceite o convite no celular…</string>
@@ -70,6 +73,7 @@
     <string name="d_receive_toggle_d">Por esta rede e pela internet. Desative para parar de aceitar novas transferências.</string>
     <string name="d_receiving_header">Recebimento</string>
     <string name="d_receiving_off">O recebimento está desativado. Ative em Configurações, Avançado.</string>
+    <string name="d_refused_folder">%1$s não consegue salvar arquivos agora. Abra o RelayPony lá para ver o motivo.</string>
     <string name="d_relay_checking">Verificando o relay…</string>
     <string name="d_relay_ok">O relay está acessível e suporta caixas de entrada privadas e códigos de palavras.</string>
     <string name="d_relay_old">Não foi possível alcançar o relay, ou ele é uma versão antiga. Enviar pela internet continua funcionando, mas este computador não pode usar uma caixa de entrada privada nem códigos de palavras.</string>

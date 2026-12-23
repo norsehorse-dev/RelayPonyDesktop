@@ -25,9 +25,31 @@ import java.util.concurrent.TimeUnit
  * phones ship. Commands land incrementally; today: devices, receive, selftest.
  */
 fun main(args: Array<String>) {
-    when (args.firstOrNull()) {
-        null -> cmdGui()          // double-click / bare run opens the GUI
-        "gui" -> cmdGui()
+    StartupTrace.mark("main")
+    if (args.isEmpty() || args[0] == "gui") {     // double-click / bare run opens the GUI
+        cmdGui()
+        return
+    }
+    WindowsConsole.prepare()
+    val code = try {
+        runCommand(args)
+        0
+    } catch (e: CliError) {
+        System.out.flush()
+        e.lines.forEach { System.err.println(it) }
+        e.code
+    } catch (e: Exception) {
+        System.out.flush()
+        System.err.println("Failed: ${e.message ?: e.javaClass.simpleName}")
+        ExitCode.FAILED
+    }
+    // Explicit, so a discovery thread that is slow to stop can't hold a script up.
+    System.out.flush()
+    kotlin.system.exitProcess(code)
+}
+
+private fun runCommand(args: Array<String>) {
+    when (args[0]) {
         "devices" -> cmdDevices()
         "receive" -> cmdReceive(args.drop(1))
         "send" -> cmdSend(args.drop(1))
@@ -36,7 +58,9 @@ fun main(args: Array<String>) {
         "doctor" -> cmdDoctor()
         "relay-check" -> cmdRelayCheck()
         "p2p" -> cmdP2p(args.drop(1))
-        else -> usage()
+        "version", "--version" -> println("RelayPony Desktop $APP_VERSION")
+        "help", "--help", "-h" -> println(usageText())
+        else -> throw CliError(ExitCode.USAGE, "Unknown command: ${args[0]}", "", usageText())
     }
 }
 
@@ -53,9 +77,10 @@ private fun cmdP2p(args: List<String>) {
         "find" -> p2pFind()
         "send" -> p2pTransfer(args.drop(1))
         "receive" -> p2pTransfer(args.drop(1))
-        else -> println(
+        else -> throw CliError(
+            ExitCode.USAGE,
             """
-            Usage: relaypony p2p <command>
+            Usage: $CMD p2p <command>
 
               check                        Report whether Wi-Fi Direct can work on this machine
               find                         List nearby Wi-Fi Direct devices
@@ -63,8 +88,8 @@ private fun cmdP2p(args: List<String>) {
               receive --peer <mac>         Form a group and wait to receive
 
             Wi-Fi Direct is Linux-only here, needs a P2P-capable driver, and needs permission to
-            configure a network interface. Run `relaypony p2p check` first.
-            """.trimIndent()
+            configure a network interface. Run `$CMD p2p check` first.
+            """.trimIndent(),
         )
     }
 }
@@ -82,7 +107,7 @@ private fun p2pCheck() {
         r.blockers.forEach { println("  ! $it") }
     }
     if (r.usable) {
-        println("\nNext: relaypony p2p find")
+        println("\nNext: $CMD p2p find")
     }
     p2p.close()
 }
@@ -91,8 +116,8 @@ private fun p2pFind() {
     val p2p = WifiDirectLinux()
     val r = p2p.preflight()
     if (!r.usable) {
-        println("Wi-Fi Direct is not available here. Run `relaypony p2p check` for why.")
-        return
+        p2p.close()
+        throw CliError(ExitCode.FAILED, "Wi-Fi Direct is not available here. Run `$CMD p2p check` for why.")
     }
     println("Looking for Wi-Fi Direct devices (~20s)…")
     println("(on the phone, open RelayPony and tap \"Find devices\" under Connect directly)")
@@ -103,11 +128,10 @@ private fun p2pFind() {
         p2p.stopDiscovery()
         println(if (all.isEmpty()) "No devices found." else "\nFound ${all.size} device(s).")
         if (all.isNotEmpty()) {
-            println("Send to one with:  relaypony p2p send <files…> --peer ${all.first().deviceAddress}")
+            println("Send to one with:  $CMD p2p send <files…> --peer ${all.first().deviceAddress}")
         }
     } catch (e: Exception) {
-        System.err.println("Discovery failed: ${e.message}")
-        p2p.transcript().forEach { System.err.println("  $it") }
+        throw CliError(ExitCode.FAILED, "Discovery failed: ${e.message}", *p2p.transcript().map { "  $it" }.toTypedArray())
     } finally {
         p2p.close()
     }
@@ -119,29 +143,24 @@ private fun p2pFind() {
  */
 private fun p2pTransfer(args: List<String>) {
     val peerMac = optionValue(args, "--peer")
-    if (peerMac == null) {
-        println("Which device? Pass --peer <mac> (get it from `relaypony p2p find`).")
-        return
-    }
+        ?: throw CliError(ExitCode.USAGE, "Which device? Pass --peer <mac> (get it from `$CMD p2p find`).")
     val valueOptions = setOf("--peer")
     val files = args.filterIndexed { i, a -> !a.startsWith("--") && args.getOrNull(i - 1) !in valueOptions }
-        .map { File(it.replaceFirst("~", System.getProperty("user.home"))) }
+        .map { pathArg(it) }
     val missing = files.filter { !it.isFile }
-    if (missing.isNotEmpty()) { println("Not found: ${missing.joinToString { it.path }}"); return }
+    if (missing.isNotEmpty()) throw CliError(ExitCode.USAGE, "Not found: ${missing.joinToString { it.path }}")
 
     val provider = AgeProvider()
     val identity = FileIdentityStore(Config.identityFile).loadOrCreate(provider)
     val myHandle = String(provider.recipientToQr(provider.recipientOf(identity)), Charsets.UTF_8)
     val trust = FileTrustStore(Config.trustFile)
-    val inbox = Config.defaultInbox()
+    val inbox = ReceiveFolder.dir
 
     val p2p = WifiDirectLinux()
     try {
         val readiness = p2p.preflight()
         if (!readiness.usable) {
-            println("Wi-Fi Direct is not available here:")
-            readiness.blockers.forEach { println("  ! $it") }
-            return
+            throw CliError(ExitCode.FAILED, "Wi-Fi Direct is not available here:", *readiness.blockers.map { "  ! $it" }.toTypedArray())
         }
         println("Connecting to $peerMac. Accept the invitation on the phone…")
         val group = p2p.connect(peerMac) { println("  $it") }
@@ -173,21 +192,23 @@ private fun p2pTransfer(args: List<String>) {
                 outcome.files.forEach { println("    ${it.absolutePath}") }
             }
         }
+    } catch (e: CliError) {
+        throw e
     } catch (e: Exception) {
-        System.err.println("Wi-Fi Direct transfer failed: ${e.message}")
-        System.err.println("What happened, in order:")
-        p2p.transcript().forEach { System.err.println("  $it") }
+        throw CliError(
+            ExitCode.FAILED, "Wi-Fi Direct transfer failed: ${e.message}", "What happened, in order:",
+            *p2p.transcript().map { "  $it" }.toTypedArray(),
+        )
     } finally {
         p2p.close()
     }
 }
 
-private fun usage() {
-    println(
+private fun usageText(): String =
         """
         relaypony: encrypted device-to-device file transfer (desktop)
 
-        Usage: relaypony <command>
+        Usage: $CMD <command>
 
           gui                      Open the graphical app (also opens when run with no command)
           receive [--dir <path>]   Receive files here from paired devices
@@ -205,6 +226,10 @@ private fun usage() {
           relay-check              Test every relay call internet transfers make, from this computer
           p2p <check|find|send>    Wi-Fi Direct: talk to a phone with no network at all (Linux)
           selftest                 Verify the crypto + wire stack runs on this JVM
+          version                  Print the version
+
+        Exit codes: 0 done, 1 failed, 2 wrong command line or missing file, 3 device not found,
+                    4 not paired or refused by the other device. Errors go to stderr.
 
         Environment: RELAYPONY_NAME (display name) · RELAYPONY_PORT (default listen port)
                      RELAYPONY_IFACE (comma-separated interfaces to use, e.g. wlan0)
@@ -214,8 +239,6 @@ private fun usage() {
         them get through, `send --host <ip>` skips discovery entirely, and `p2p` needs no
         network at all.
         """.trimIndent()
-    )
-}
 
 /**
  * Explain the network the way a person debugging a failed transfer needs it explained: which
@@ -229,6 +252,10 @@ private fun cmdDoctor() {
     println("This machine")
     println("  name:  ${Config.loadName()}")
     println("  port:  $port${if (System.getenv("RELAYPONY_PORT") != null) "  (from RELAYPONY_PORT)" else "  (default)"}")
+
+    println("\nReceived files")
+    println("  folder:  ${ReceiveFolder.dir.path}")
+    println("  ${if (ReceiveFolder.usable(ReceiveFolder.dir)) "can be written to" else "CAN'T be written to, so this computer turns incoming files away"}")
 
     val endpoints = LocalNet.endpoints()
     println("\nInterfaces mDNS will use")
@@ -286,7 +313,7 @@ private fun cmdDoctor() {
     } else {
         println("  ${hits.size} address(es) answering that discovery did not report:")
         hits.forEach { println("    • ${it.host}:${it.port}${if (it.isGateway) "  (gateway)" else ""}") }
-        println("  Send to one with:  relaypony send <files…> --to \"<paired name>\" --host <ip>")
+        println("  Send to one with:  $CMD send <files…> --to \"<paired name>\" --host <ip>")
     }
 
     if (found.isEmpty() && hits.isEmpty()) {
@@ -307,7 +334,7 @@ private fun cmdDoctor() {
                  blocks both multicast and the direct connection.
 
             Once you know the other device's address you don't need discovery at all:
-              relaypony send file.jpg --to "<device name>" --host <ip> --port <port>
+              $CMD send file.jpg --to "<device name>" --host <ip> --port <port>
             """.trimIndent()
         )
     }
@@ -327,10 +354,13 @@ private fun cmdDevices() {
     finder.close()
     when (found.size) {
         0 -> {
-            println("No devices found. Check that a phone is in Receive mode and on the same network.")
-            println("Searched on: ${diag.mdnsBound.joinToString("; ").ifEmpty { "(no interface)" }} + beacon")
-            diag.problems.forEach { println("  ! $it") }
-            println("Run `relaypony doctor` for why, or `send --host` to skip discovery.")
+            throw CliError(
+                ExitCode.NOT_FOUND,
+                "No devices found. Check that a phone is in Receive mode and on the same network.",
+                "Searched on: ${diag.mdnsBound.joinToString("; ").ifEmpty { "(no interface)" }} + beacon",
+                *diag.problems.map { "  ! $it" }.toTypedArray(),
+                "Run `$CMD doctor` for why, or `send --host` to skip discovery.",
+            )
         }
         1 -> println("Found 1 device.")
         else -> println("Found ${found.size} devices.")
@@ -350,18 +380,22 @@ private fun cmdReceive(args: List<String>) {
     val pq = PqSupport(provider, baseIdentity, identityStore, trust)
     val identity = pq.identity
     val name = Config.loadName()
-    val inbox = parseDir(args) ?: Config.defaultInbox()
+    val inbox = parseDir(args) ?: ReceiveFolder.dir
     val acceptUnpaired = "--accept-unpaired" in args || settings.acceptUnpaired
+
+    if (!ReceiveFolder.usable(inbox)) {
+        throw CliError(ExitCode.FAILED, "Can't write to ${inbox.absolutePath}, so there is nowhere to save files. Pass another folder with --dir.")
+    }
 
     println("Device:  $name")
     println("Handle:  $handle")
     println("Saving to: ${inbox.absolutePath}")
     println(
         if (acceptUnpaired) "Accepting files from any device on this network."
-        else "Accepting files from paired devices only. Pair one with `relaypony pair`."
+        else "Accepting files from paired devices only. Pair one with `$CMD pair`."
     )
 
-    val wanted = optionValue(args, "--port")?.toIntOrNull() ?: Config.listenPort
+    val wanted = portOption(args) ?: Config.listenPort
     val server = LocalNet.listen(wanted)
     val port = server.localPort
     if (wanted > 0 && port != wanted) {
@@ -379,7 +413,7 @@ private fun cmdReceive(args: List<String>) {
         System.err.println("! mDNS could not advertise on any interface. The UDP beacon is still")
         System.err.println("!   running, so newer builds can still find you.")
         diag.problems.forEach { System.err.println("!   $it") }
-        System.err.println("!   Run `relaypony doctor` for the full picture.")
+        System.err.println("!   Run `$CMD doctor` for the full picture.")
     } else {
         println("Discoverable on: ${advertisedOn.joinToString(", ")} (mDNS) + beacon on UDP ${PeerFinder.BEACON_PORT}")
     }
@@ -389,7 +423,7 @@ private fun cmdReceive(args: List<String>) {
     if (reachable.isEmpty()) println("  (no connected network interface)")
     else reachable.forEach { println("  • $it") }
     println("  If the other device can't find you, send from another computer with:")
-    println("    relaypony send <file> --to \"$name\" --host <one of the addresses above> --port $port")
+    println("    $CMD send <file> --to \"$name\" --host <one of the addresses above> --port $port")
 
     println("\nListening on port $port. Ctrl-C to stop.\n")
 
@@ -432,7 +466,13 @@ private fun cmdReceive(args: List<String>) {
                 onPair = { },
                 deviceName = name, recipientHandle = handle,
                 limits = TransferLimits(freeBytes = { inbox.usableSpace }),
-                gate = gate,
+                // Refused at the handshake: nothing later in a transfer can tell the sender it failed.
+                gate = { hello ->
+                    gate(hello) ?: if (ReceiveFolder.usable(inbox)) null else {
+                        System.err.println("Refused files from \"${hello.deviceName.take(64)}\": can't write to ${inbox.absolutePath}.")
+                        PqSupport.REFUSE_FOLDER
+                    }
+                },
             ) { entry ->
                 val dest = uniqueFile(inbox, FileNames.sanitize(entry.name))
                 written[entry.name] = dest
@@ -465,7 +505,8 @@ private fun cmdSelftest() {
     val identity = provider.generateIdentity()
     val handle = String(provider.recipientToQr(provider.recipientOf(identity)), Charsets.UTF_8)
     println("Generated identity: $handle")
-    println(if (handle.startsWith("age1")) "OK: crypto + wire + session run on this JVM." else "Unexpected handle.")
+    if (!handle.startsWith("age1")) throw CliError(ExitCode.FAILED, "Unexpected handle.")
+    println("OK: crypto + wire + session run on this JVM.")
 }
 
 /**
@@ -576,26 +617,26 @@ private fun cmdPair(args: List<String>) {
             try {
                 service.onScanned(code)
             } catch (e: com.relaypony.session.pairing.OldPairingCodeException) {
-                println("That code is from RelayPony 3, which can no longer pair with this version. Update RelayPony on the other device, then use its new code.")
+                System.err.println("That code is from RelayPony 3, which can no longer pair with this version. Update RelayPony on the other device, then use its new code.")
                 done.countDown()
             } catch (e: IllegalArgumentException) {
-                println(if (code.contains(myHandle)) "That's this computer's own code." else "That isn't a RelayPony pairing code.")
+                System.err.println(if (code.contains(myHandle)) "That's this computer's own code." else "That isn't a RelayPony pairing code.")
                 done.countDown()
             }
         } else {
             val qr = service.showQr()
             println("Scan this with RelayPony on the other device:")
             TerminalQr.print(qr.encode())
-            println("Or, on another computer: relaypony pair --code '${qr.encode()}'")
+            println("Or, on another computer: $CMD pair --code '${qr.encode()}'")
             println("The code is good for five minutes. Waiting…")
         }
     }
 
-    if (!done.await(PairingFlow.VALIDITY_MS + 30_000, TimeUnit.MILLISECONDS)) println("Nothing arrived in time. Run `relaypony pair` again.")
+    if (!done.await(PairingFlow.VALIDITY_MS + 30_000, TimeUnit.MILLISECONDS)) System.err.println("Nothing arrived in time. Run `$CMD pair` again.")
     runCatching { server?.close() }
     runCatching { finder.close() }
     main.shutdown()
-    if (exitCode != 0) kotlin.system.exitProcess(exitCode)
+    if (exitCode != 0) throw CliError(ExitCode.FAILED)
 }
 
 /**
@@ -609,17 +650,14 @@ private fun cmdPair(args: List<String>) {
  */
 private fun cmdSend(args: List<String>) {
     val to = optionValue(args, "--to")
-    if (to == null) {
-        println("Usage: relaypony send <files…> --to <name|handle> [--host <addr>] [--port <n>]")
-        return
-    }
+        ?: throw CliError(ExitCode.USAGE, "Usage: $CMD send <files…> --to <name|handle> [--host <addr>] [--port <n>]")
     // Every option that takes a value, so its value is never mistaken for a filename.
     val valueOptions = setOf("--to", "--host", "--port")
     val files = args.filterIndexed { i, a -> !a.startsWith("--") && args.getOrNull(i - 1) !in valueOptions }
-        .map { File(it.replaceFirst("~", System.getProperty("user.home"))) }
-    if (files.isEmpty()) { println("No files to send."); return }
+        .map { pathArg(it) }
+    if (files.isEmpty()) throw CliError(ExitCode.USAGE, "No files to send.")
     val missing = files.filter { !it.isFile }
-    if (missing.isNotEmpty()) { println("Not found: ${missing.joinToString { it.path }}"); return }
+    if (missing.isNotEmpty()) throw CliError(ExitCode.USAGE, "Not found: ${missing.joinToString { it.path }}")
 
     val provider = AgeProvider()
     val identity = FileIdentityStore(Config.identityFile).loadOrCreate(provider)
@@ -628,9 +666,9 @@ private fun cmdSend(args: List<String>) {
 
     val host = optionValue(args, "--host")
     val target = if (host != null) {
-        manualTarget(to, host, optionValue(args, "--port")?.toIntOrNull(), trust) ?: return
+        manualTarget(to, host, portOption(args), trust)
     } else {
-        discoveredTarget(to, trust) ?: return
+        discoveredTarget(to, trust)
     }
 
     // 5.0: the hybrid key and RPH2 for a post-quantum pair, the handle and RPH1 for a 4.x device.
@@ -638,15 +676,17 @@ private fun cmdSend(args: List<String>) {
         PqSupport(provider, identity, FileIdentityStore(Config.identityFile), trust)
             .sendKeysFor(target.recipientHandle, DesktopSettings().requirePq)
     } catch (e: PqSupport.NotPostQuantumException) {
-        println(
+        throw CliError(
+            ExitCode.REFUSED,
             if (e.pending) "Still setting up post-quantum keys with ${target.name}. Open RelayPony on both devices, then try again."
-            else "${target.name} isn't on RelayPony 5 yet, and this computer requires post-quantum."
+            else "${target.name} isn't on RelayPony 5 yet, and this computer requires post-quantum.",
         )
-        return
     }
     val outgoing = files.map { f -> OutgoingFile(f.name, guessMime(f.name), f.length()) { FileInputStream(f) } }
     val total = files.sumOf { it.length() }
     println("Sending ${files.size} file(s) ($total bytes) to ${target.name} at ${target.host}:${target.port}…")
+    // The running percentage is for someone watching, not for a log file.
+    val watched = System.console() != null
     try {
         SocketTransfer.sendTo(
             target.host, target.port, provider, listOf(keys.recipient), Config.loadName(), myHandle, outgoing,
@@ -655,31 +695,34 @@ private fun cmdSend(args: List<String>) {
             helloAuth = keys.helloAuth,
         ) { sent, tot ->
             val pct = if (tot > 0) sent * 100 / tot else 100
-            print("\r  $pct%   ")
+            if (watched) { print("\r  $pct%   "); System.out.flush() }
         }
-        println("\rSent ${files.size} file(s) to ${target.name}.   ")
+        println("${if (watched) "\r" else ""}Sent ${files.size} file(s) to ${target.name}.${if (watched) "   " else ""}")
     } catch (e: RefusedException) {
-        println()
-        if (e.reason == PqSupport.REFUSE_PQ) {
-            System.err.println("${target.name} only takes post-quantum transfers from this computer. Open RelayPony on both, then try again in a moment.")
-            return
+        if (watched) println()
+        throw when (e.reason) {
+            PqSupport.REFUSE_PQ -> CliError(ExitCode.REFUSED, "${target.name} only takes post-quantum transfers from this computer. Open RelayPony on both, then try again in a moment.")
+            PqSupport.REFUSE_FOLDER -> CliError(ExitCode.REFUSED, "${target.name} can't save files right now: the folder it saves them in can't be written to.")
+            else -> CliError(
+                ExitCode.REFUSED, "${target.name} refused the files: it doesn't have this computer paired.",
+                "  Pair them with `$CMD pair`, then send again.",
+            )
         }
-        System.err.println("${target.name} refused the files: it doesn't have this computer paired.")
-        System.err.println("  Pair them with `relaypony pair`, then send again.")
     } catch (e: Exception) {
-        println()
-        System.err.println("Send failed: ${e.message}")
-        if (host != null) {
-            System.err.println("  Check the receiver is running and that $host:${target.port} is open.")
-            System.err.println("  Its `relaypony receive` banner prints the exact address and port.")
-        } else {
-            System.err.println("  Run `relaypony doctor` to check reachability, or retry with --host.")
-        }
+        if (watched) println()
+        throw if (host != null) CliError(
+            ExitCode.FAILED, "Send failed: ${e.message}",
+            "  Check the receiver is running and that $host:${target.port} is open.",
+            "  Its `$CMD receive` banner prints the exact address and port.",
+        ) else CliError(
+            ExitCode.FAILED, "Send failed: ${e.message}",
+            "  Run `$CMD doctor` to check reachability, or retry with --host.",
+        )
     }
 }
 
 /** Find the target by browsing mDNS — the default path when the network cooperates. */
-private fun discoveredTarget(to: String, trust: FileTrustStore): DesktopDiscovery.Peer? {
+private fun discoveredTarget(to: String, trust: FileTrustStore): DesktopDiscovery.Peer {
     println("Looking for \"$to\" (~4s)…")
     val finder = PeerFinder()
     val peers = finder.findOnce(4000)
@@ -687,17 +730,15 @@ private fun discoveredTarget(to: String, trust: FileTrustStore): DesktopDiscover
     finder.close()
 
     val target = peers.firstOrNull { it.recipientHandle == to || it.name.equals(to, ignoreCase = true) }
-    if (target == null) {
-        println("Device \"$to\" not found. Is it in Receive mode on the same network?")
-        diag.problems.forEach { println("  ! $it") }
-        println("  Tried mDNS and the UDP beacon. `relaypony doctor` also scans the subnet.")
-        println("  If you know the address:  relaypony send <files…> --to \"$to\" --host <ip>")
-        println("  Run `relaypony doctor` for the details.")
-        return null
-    }
+        ?: throw CliError(
+            ExitCode.NOT_FOUND,
+            "Device \"$to\" not found. Is it in Receive mode on the same network?",
+            *diag.problems.map { "  ! $it" }.toTypedArray(),
+            "  Tried mDNS and the UDP beacon. `$CMD doctor` also scans the subnet.",
+            "  If you know the address:  $CMD send <files…> --to \"$to\" --host <ip>",
+        )
     if (!trust.isPinned(target.recipientHandle)) {
-        println("Not paired with ${target.name}. Run: relaypony pair")
-        return null
+        throw CliError(ExitCode.REFUSED, "Not paired with ${target.name}. Run: $CMD pair")
     }
     return target
 }
@@ -715,31 +756,33 @@ private fun manualTarget(
     host: String,
     port: Int?,
     trust: FileTrustStore,
-): DesktopDiscovery.Peer? {
+): DesktopDiscovery.Peer {
     val explicitHandle = to.startsWith("age1")
     val pinned = trust.all().firstOrNull { it.recipientHandle == to || it.name.equals(to, ignoreCase = true) }
     val handle = pinned?.recipientHandle ?: to.takeIf { explicitHandle }
 
     if (handle == null) {
-        println("Don't know the key for \"$to\", so there's nothing to encrypt to.")
-        println("Pair with it first (relaypony pair), or pass its age1… handle to --to.")
         val known = trust.all()
-        if (known.isNotEmpty()) println("Paired devices: ${known.joinToString { it.name }}")
-        return null
+        throw CliError(
+            ExitCode.REFUSED,
+            "Don't know the key for \"$to\", so there's nothing to encrypt to.",
+            "Pair with it first ($CMD pair), or pass its age1… handle to --to.",
+            *(if (known.isEmpty()) emptyArray() else arrayOf("Paired devices: ${known.joinToString { it.name }}")),
+        )
     }
     if (pinned == null) {
         println("Note: $handle isn't paired. Sending to the key you supplied on the command line.")
     }
 
-    // We can't ask an undiscovered peer what it speaks, so use v1: the frozen, always-compatible
-    // floor. Every build since 1.0 understands it.
+    // We can't ask an undiscovered peer what it speaks, but every version this one can pair with
+    // speaks v2, and a v1 sender is never told it was refused: the send looks like it worked.
     return DesktopDiscovery.Peer(
         // A raw age1 handle is 62 characters of noise in a progress line; abbreviate it.
         name = pinned?.name ?: if (explicitHandle) "${to.take(12)}…" else to,
         host = host,
         port = port ?: Config.listenPort,
         recipientHandle = handle,
-        maxWire = 1,
+        maxWire = WireProtocol.MAX_WIRE_VERSION,
     )
 }
 
@@ -747,6 +790,12 @@ private fun optionValue(args: List<String>, opt: String): String? {
     val i = args.indexOf(opt)
     if (i >= 0 && i + 1 < args.size) return args[i + 1]
     return args.firstOrNull { it.startsWith("$opt=") }?.substringAfter("=")
+}
+
+/** --port as a number, null when it isn't there. A port that isn't one ends the command. */
+private fun portOption(args: List<String>): Int? {
+    val text = optionValue(args, "--port") ?: return null
+    return text.toIntOrNull()?.takeIf { it in 0..65535 } ?: throw CliError(ExitCode.USAGE, "Not a port number: $text")
 }
 
 internal fun guessMime(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
@@ -770,7 +819,7 @@ private fun parseDir(args: List<String>): File? {
         i >= 0 && i + 1 < args.size -> args[i + 1]
         else -> args.firstOrNull { it.startsWith("--dir=") }?.substringAfter("=")
     } ?: return null
-    return File(path.replaceFirst("~", System.getProperty("user.home"))).apply { mkdirs() }
+    return pathArg(path)
 }
 
 private fun uniqueFile(dir: File, name: String): File {

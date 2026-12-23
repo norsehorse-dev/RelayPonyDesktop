@@ -30,6 +30,8 @@
     <string name="d_imported_addresses">Gekoppelte Geräte importiert: %1$d.</string>
     <string name="d_imported_identity">Gekoppelte Geräte importiert: %1$d. Beende RelayPony und öffne es erneut, um zur importierten Identität zu wechseln.</string>
     <string name="d_importing">Wird importiert…</string>
+    <string name="d_inbox_blocked">RelayPony kann gerade keine Dateien speichern</string>
+    <string name="d_inbox_blocked_d">In %1$s kann nicht geschrieben werden. Falls der Ordner auf einem anderen Laufwerk liegt, prüfe, ob es angeschlossen ist. Bis dahin nimmt dieser Computer keine Dateien an.</string>
     <string name="d_inbox_delete_msg">„%1$s“ löschen? Dadurch wird die Datei aus dem RelayPony-Ordner in deinen Downloads entfernt.</string>
     <string name="d_inbox_empty">Dateien, die dir gesendet werden, erscheinen hier und im RelayPony-Ordner in deinen Downloads. Kopple zum Start mit dem anderen Gerät: Klicke oben auf das Koppeln-Symbol.</string>
     <string name="d_mdns_failed">Die mDNS-Ankündigung ist fehlgeschlagen. Das Beacon läuft weiter, andere Geräte können diesen Computer also trotzdem finden, und seine Adressen stehen unter Erweitert.</string>
@@ -43,6 +45,7 @@
     <string name="d_ob_how_body">Dateien wandern direkt zwischen deinen Geräten, die ganze Zeit verschlüsselt. Einmal koppeln, indem du einen QR-Code scannst oder einen kurzen Wortcode eingibst, dann im selben Netzwerk oder über das Internet senden.</string>
     <string name="d_ob_welcome_body">Sende Dateien direkt zwischen deinen Geräten. Ende-zu-Ende-verschlüsselt. Keine Cloud, kein Konto.</string>
     <string name="d_open_folder">Ordner öffnen</string>
+    <string name="d_open_folder_failed">Der Ordner %1$s konnte nicht geöffnet werden.</string>
     <string name="d_p2p_available">Wi-Fi Direct ist verfügbar.</string>
     <string name="d_p2p_checking">Unterstützung für Wi-Fi Direct wird geprüft…</string>
     <string name="d_p2p_connecting">Verbinde mit %1$s. Nimm die Einladung auf dem Telefon an…</string>
@@ -68,6 +71,7 @@
     <string name="d_receive_toggle_d">Über dieses Netzwerk und über das Internet. Ausschalten, um keine neuen Übertragungen mehr anzunehmen.</string>
     <string name="d_receiving_header">Empfang</string>
     <string name="d_receiving_off">Der Empfang ist ausgeschaltet. Schalte ihn unter Einstellungen, Erweitert ein.</string>
+    <string name="d_refused_folder">%1$s kann gerade keine Dateien speichern. Öffne RelayPony dort, um den Grund zu sehen.</string>
     <string name="d_relay_checking">Relay wird geprüft…</string>
     <string name="d_relay_ok">Der Relay ist erreichbar und unterstützt private Postfächer und Wortcodes.</string>
     <string name="d_relay_old">Der Relay ist nicht erreichbar oder eine ältere Version. Senden über das Internet funktioniert weiterhin, aber dieser Computer kann kein privates Postfach und keine Wortcodes nutzen.</string>

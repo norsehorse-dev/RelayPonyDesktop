@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -89,6 +90,12 @@ val pakeLibName = when {
 val pakeTargetDir: File = layout.buildDirectory.dir("pake-target").get().asFile
 val pakeOutDir: File = layout.buildDirectory.dir("pake-resources/$jnaPrefix").get().asFile
 val cargoBin = (System.getenv("CARGO_HOME") ?: "${System.getProperty("user.home")}/.cargo") + "/bin"
+// #4: rustup's cargo by its full path when it is installed. Exec looks the command up on Gradle's own
+// PATH, not the PATH set below, so a MacPorts or Homebrew cargo earlier in PATH ran the build while
+// rustup's rustc shim built part of it with the toolchain pinned in RelayPonyPake, and the two
+// compilers' crates would not link. Plain "cargo" when there is no rustup.
+val cargoExe: String = File(cargoBin, if (hostOs.contains("win")) "cargo.exe" else "cargo")
+    .let { if (it.isFile) it.path else "cargo" }
 
 val buildPake = tasks.register<Exec>("buildPake") {
     description = "Builds RelayPonyPake's pake-ffi for this OS and stages it for JNA."
@@ -96,7 +103,7 @@ val buildPake = tasks.register<Exec>("buildPake") {
         throw GradleException("RelayPonyPake not found in ${pakeDir.path}. Run git submodule update --init --recursive.")
     }
     workingDir = pakeDir
-    commandLine("cargo", "build", "--release", "--locked", "-p", "pake-ffi", "--target-dir", pakeTargetDir.path)
+    commandLine(cargoExe, "build", "--release", "--locked", "-p", "pake-ffi", "--target-dir", pakeTargetDir.path)
     environment("PATH", cargoBin + File.pathSeparator + (System.getenv("PATH") ?: ""))
     environment(
         "RUSTFLAGS",
@@ -119,7 +126,7 @@ val pakeRustFlags =
 val pakeHostDebug = tasks.register<Exec>("pakeHostDebug") {
     description = "Builds a debug pake-ffi for this OS, for uniffi-bindgen to read."
     workingDir = pakeDir
-    commandLine("cargo", "build", "--locked", "-p", "pake-ffi", "--target-dir", pakeTargetDir.path)
+    commandLine(cargoExe, "build", "--locked", "-p", "pake-ffi", "--target-dir", pakeTargetDir.path)
     environment("PATH", cargoBin + File.pathSeparator + (System.getenv("PATH") ?: ""))
     environment("RUSTFLAGS", pakeRustFlags)
     outputs.upToDateWhen { false }
@@ -129,7 +136,7 @@ val pakeBindings = tasks.register<Exec>("pakeBindings") {
     dependsOn(pakeHostDebug)
     workingDir = pakeDir
     commandLine(
-        "cargo", "run", "-q", "--locked", "-p", "pake-ffi", "--features", "cli", "--bin", "uniffi-bindgen",
+        cargoExe, "run", "-q", "--locked", "-p", "pake-ffi", "--features", "cli", "--bin", "uniffi-bindgen",
         "--target-dir", pakeTargetDir.path, "--",
         "generate", "--library", pakeTargetDir.resolve("debug/$pakeLibName").path,
         "--language", "kotlin", "--no-format", "--out-dir", pakeKotlinDir.path,
@@ -174,7 +181,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Deb, TargetFormat.Msi)
             packageName = "RelayPony"
-            packageVersion = "5.0.1"
+            packageVersion = "5.0.2"
             description = "Encrypted, direct device-to-device file transfer"
             vendor = "NorseHorse"
             copyright = "Copyright 2026 NorseHorse"
@@ -204,6 +211,40 @@ compose.desktop {
                 dirChooser = true                                      // let the user choose the install dir
                 // Fixed identity so each new .msi upgrades the previous install in place.
                 upgradeUuid = "caae62d9-7cda-4fac-b915-4a407c459e1a"
+            }
+        }
+    }
+}
+
+// Windows: a second, console program for the command line (#8). RelayPony.exe is a windowed program,
+// so a terminal shows none of its output; turning its console on would open a terminal window with
+// the app. Same runtime, jars and main class, so relaypony-cli.exe adds only a small launcher.
+//
+// jpackage 17 gives every launcher it knows of a Start menu entry and a desktop shortcut, and has no
+// setting against it. So the .msi is built from the finished app image, with the console launcher
+// taken off the image's own list: the file is still installed, without the shortcuts.
+if (hostOs.contains("win")) {
+    val appImageDir = layout.buildDirectory.dir("compose/binaries/main/app/RelayPony")
+    val cliLauncher = file("packaging/windows/relaypony-cli.properties")
+    tasks.withType<AbstractJPackageTask>().configureEach {
+        when (name) {
+            "createDistributable" -> {
+                inputs.file(cliLauncher)
+                // This goes into an argument file, where a backslash in quotes is an escape.
+                freeArgs.addAll("--add-launcher", "\"relaypony-cli=${cliLauncher.invariantSeparatorsPath}\"")
+                doLast {
+                    val list = appImageDir.get().file("app/.jpackage.xml").asFile
+                    val entry = Regex("""\s*<add-launcher>relaypony-cli</add-launcher>""")
+                    val before = list.readText()
+                    if (!entry.containsMatchIn(before)) throw GradleException("relaypony-cli is not listed in ${list.path}")
+                    list.writeText(before.replace(entry, ""))
+                }
+            }
+            "packageMsi" -> {
+                dependsOn("createDistributable")
+                appImage.set(appImageDir)
+                // Left there by the portable zip step. An installed copy must never be portable.
+                doFirst { appImageDir.get().file("portable.txt").asFile.delete() }
             }
         }
     }

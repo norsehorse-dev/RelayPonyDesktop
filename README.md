@@ -43,8 +43,8 @@ RelayPonyAndroid checkout, pass `-Prelaypony.androidDir=/path/to/RelayPonyAndroi
 ## Native installers
 
 ```sh
-./gradlew packageDmg               # macOS → build/compose/binaries/main/dmg/RelayPony-5.0.0.dmg
-./gradlew packageDeb               # Linux → build/compose/binaries/main/deb/relaypony_5.0.0_*.deb
+./gradlew packageDmg               # macOS → build/compose/binaries/main/dmg/RelayPony-5.0.2.dmg
+./gradlew packageDeb               # Linux → build/compose/binaries/main/deb/relaypony_5.0.2_*.deb
 ./gradlew packageDistributionForCurrentOS
 ```
 
@@ -54,6 +54,28 @@ jpackage builds an installer only for the OS it runs on, so build the `.dmg` on 
 Windows also gets a portable zip, `RelayPony-windows-portable.zip`: unzip it anywhere and run
 `RelayPony.exe`, with nothing installed. It keeps its identity, paired devices and settings in a
 `data` folder beside the exe, so the folder can live on a USB stick. `RELEASING.md` has the build steps.
+
+## Command line
+
+The installed app is also a command line. On Linux run `relaypony` (the AUR package puts it on the
+PATH), on Windows `relaypony-cli.exe` in the folder RelayPony is installed in or unzipped to:
+
+```sh
+relaypony-cli send photo.jpg --to "My Phone"
+relaypony-cli receive --dir D:\Inbox
+relaypony-cli help
+```
+
+`send` works on the local network only, and only to a device this computer is paired with. Errors go
+to stderr and the exit code says what happened:
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | The connection, relay or transfer failed, or pairing didn't finish |
+| 2 | The command line is wrong, or a file on it doesn't exist |
+| 3 | The device wasn't found |
+| 4 | The device isn't paired with this computer, or it refused the files |
 
 ## Security
 

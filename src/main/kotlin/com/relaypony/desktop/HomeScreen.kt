@@ -68,6 +68,7 @@ private fun ReadyStatus(c: DesktopController) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 when {
+                    c.receiving && c.inboxBlocked -> InboxBlockedNote(c)
                     receivingNow -> StatusText(tr("home_receiving"), Icons.Filled.Download, MaterialTheme.colorScheme.primary)
                     lan -> StatusText(tr("home_ready"), Icons.Filled.CheckCircle, MaterialTheme.colorScheme.primary)
                     c.receiving -> StatusText(tr("home_ready_internet"), Icons.Filled.CheckCircle, MaterialTheme.colorScheme.primary)
@@ -79,7 +80,7 @@ private fun ReadyStatus(c: DesktopController) {
         c.receiveProgress?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) }
         when {
             !c.receiving -> Text(tr("d_receiving_off"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            !lan -> Text(tr("d_no_network"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            !lan && !c.inboxBlocked -> Text(tr("d_no_network"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (details) {

@@ -30,6 +30,8 @@
     <string name="d_imported_addresses">%1$d appareil(s) associé(s) importé(s).</string>
     <string name="d_imported_identity">%1$d appareil(s) associé(s) importé(s). Quitte et rouvre RelayPony pour passer à l\'identité importée.</string>
     <string name="d_importing">Importation…</string>
+    <string name="d_inbox_blocked">RelayPony ne peut pas enregistrer de fichiers pour le moment</string>
+    <string name="d_inbox_blocked_d">Impossible d\'écrire dans %1$s. Si ce dossier est sur un autre disque, vérifie qu\'il est bien connecté. En attendant, cet ordinateur n\'accepte pas de fichiers.</string>
     <string name="d_inbox_delete_msg">Supprimer « %1$s » ? Cela retire le fichier du dossier RelayPony dans tes Téléchargements.</string>
     <string name="d_inbox_empty">Les fichiers qu\'on t\'envoie apparaissent ici et dans le dossier RelayPony de tes Téléchargements. Pour commencer, associe l\'autre appareil : clique sur l\'icône d\'association en haut.</string>
     <string name="d_mdns_failed">L\'annonce mDNS a échoué. La balise fonctionne toujours, donc les autres appareils peuvent quand même trouver cet ordinateur, et ses adresses se trouvent dans Avancé.</string>
@@ -43,6 +45,7 @@
     <string name="d_ob_how_body">Les fichiers circulent directement entre tes appareils, chiffrés tout du long. Associe une fois en scannant un code QR ou en saisissant un court code en mots, puis envoie sur le même réseau ou par internet.</string>
     <string name="d_ob_welcome_body">Envoie des fichiers directement entre tes appareils. Chiffré de bout en bout. Sans cloud, sans compte.</string>
     <string name="d_open_folder">Ouvrir le dossier</string>
+    <string name="d_open_folder_failed">Impossible d\'ouvrir le dossier %1$s.</string>
     <string name="d_p2p_available">Wi-Fi Direct est disponible.</string>
     <string name="d_p2p_checking">Vérification de la prise en charge de Wi-Fi Direct…</string>
     <string name="d_p2p_connecting">Connexion à %1$s. Accepte l\'invitation sur le téléphone…</string>
@@ -68,6 +71,7 @@
     <string name="d_receive_toggle_d">Sur ce réseau et par internet. Désactive pour ne plus accepter de nouveaux transferts.</string>
     <string name="d_receiving_header">Réception</string>
     <string name="d_receiving_off">La réception est désactivée. Active-la dans Réglages, Avancé.</string>
+    <string name="d_refused_folder">%1$s ne peut pas enregistrer de fichiers pour le moment. Ouvre RelayPony sur cet appareil pour voir pourquoi.</string>
     <string name="d_relay_checking">Vérification du relais…</string>
     <string name="d_relay_ok">Le relais est joignable et prend en charge les boîtes de réception privées et les codes en mots.</string>
     <string name="d_relay_old">Le relais est injoignable, ou c\'est une ancienne version. L\'envoi par internet fonctionne toujours, mais cet ordinateur ne peut pas utiliser de boîte de réception privée ni de codes en mots.</string>

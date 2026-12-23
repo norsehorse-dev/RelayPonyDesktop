@@ -25,6 +25,14 @@ import androidx.compose.ui.unit.dp
 fun ReceivedScreen(c: DesktopController, onPair: () -> Unit) {
     var deleting by remember { mutableStateOf<DesktopController.ReceivedItem?>(null) }
     Page {
+        if (c.inboxBlocked) {
+            Column(Modifier.padding(vertical = 12.dp)) { InboxBlockedNote(c) }
+            ListDivider()
+        }
+        c.receiveProblem?.let { p ->
+            ReceiveProblemRow(p) { c.receiveProblem = null }
+            ListDivider()
+        }
         if (c.requests.isNotEmpty()) {
             c.requests.forEach { r ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

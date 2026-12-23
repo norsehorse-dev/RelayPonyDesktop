@@ -19,7 +19,7 @@ internal fun cmdPairWords(showCode: Boolean, code: String?, relayArg: String?) {
     val routes = FilePeerRouteStore()
     val settings = DesktopSettings()
     if (settings.lanOnly) {
-        System.err.println("Word codes go through the relay, so they are off while Local network only is on. Use `relaypony pair` for a QR code.")
+        System.err.println("Word codes go through the relay, so they are off while Local network only is on. Use `$CMD pair` for a QR code.")
         kotlin.system.exitProcess(1)
     }
     val myRelay = RelayUrls.normalize(settings.relayServer)
@@ -31,7 +31,7 @@ internal fun cmdPairWords(showCode: Boolean, code: String?, relayArg: String?) {
     val result = try {
         if (showCode) {
             if (RelayClient(RelayUrls.base(myRelay)).info()?.hasNameplates != true) {
-                System.err.println("This computer's relay doesn't support word codes. Use `relaypony pair` for a QR code.")
+                System.err.println("This computer's relay doesn't support word codes. Use `$CMD pair` for a QR code.")
                 kotlin.system.exitProcess(1)
             }
             val shown = wc.claim()
@@ -46,7 +46,7 @@ internal fun cmdPairWords(showCode: Boolean, code: String?, relayArg: String?) {
             wc.runAsB(code.orEmpty().trim(), RelayUrls.normalize(relayArg.orEmpty()))
         }
     } catch (e: LinkageError) {
-        System.err.println("Word codes aren't available in this build. Use `relaypony pair` for a QR code.")
+        System.err.println("Word codes aren't available in this build. Use `$CMD pair` for a QR code.")
         kotlin.system.exitProcess(1)
     } catch (e: Exception) {
         WordCodePairing.Result.Failed(e.message ?: "relay unreachable")

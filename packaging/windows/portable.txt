@@ -8,4 +8,7 @@ Move or copy the whole folder, "data" included, and RelayPony comes with it as t
 same device. Delete this file and the app uses your user profile, like the installer
 version does.
 
-Received files still go to Downloads\RelayPony.
+Received files still go to Downloads\RelayPony. If your user folder has no Downloads
+folder in it, because you moved it, they go to a "received" folder here.
+
+relaypony-cli.exe is the command line. Run it from a terminal: relaypony-cli help

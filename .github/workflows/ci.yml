@@ -105,6 +105,29 @@ jobs:
           diff /tmp/tx/ci.txt /tmp/rx/inbox/ci.txt
           echo "transfer verified end to end"
 
+      # Scripts go by these, so they are part of the interface (issue #8).
+      - name: Exit codes
+        run: |
+          export XDG_CONFIG_HOME=/tmp/cfg-codes
+          expect() {
+            local want=$1 got=0; shift
+            "$RELAYPONY_BIN" "$@" > /tmp/codes.log 2>&1 || got=$?
+            if [ "$got" != "$want" ]; then echo "expected $want, got $got: $*"; cat /tmp/codes.log; exit 1; fi
+            echo "$got  $*"
+          }
+          echo hi > /tmp/code.txt
+          expect 0 version
+          expect 2 nonsense
+          expect 2 send /tmp/no-such-file --to x
+          expect 3 send /tmp/code.txt --to Nobody
+          expect 4 send /tmp/code.txt --to Nobody --host 127.0.0.1
+          "$RELAYPONY_BIN" receive --port 45998 --dir /tmp/rx-refuse > /tmp/refuse.log 2>&1 &
+          trap "kill $! 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do grep -q 'Listening on port' /tmp/refuse.log && break; sleep 1; done
+          HANDLE=$(grep -oE 'age1[a-z0-9]+' /tmp/refuse.log | head -1)
+          export XDG_CONFIG_HOME=/tmp/cfg-codes-tx
+          expect 4 send /tmp/code.txt --to "$HANDLE" --host 127.0.0.1 --port 45998
+
       # Runs against a machine with no peers, so this asserts it survives that gracefully rather
       # than asserting it finds anything. A crash or hang here is the failure being caught.
       - name: Doctor runs clean with nothing to find

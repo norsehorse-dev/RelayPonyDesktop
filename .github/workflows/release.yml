@@ -150,6 +150,19 @@ jobs:
         run: |
           ./gradlew.bat packageMsi
           Copy-Item build/compose/binaries/main/msi/RelayPony-*.msi RelayPony-windows.msi
+      # Installed under Program Files, which is where #5 happened.
+      - name: Check the installed msi
+        shell: pwsh
+        run: |
+          $p = Start-Process msiexec -ArgumentList '/i', 'RelayPony-windows.msi', '/qn', '/norestart', '/l*v', 'msi.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 60; throw "msiexec exited with $($p.ExitCode)" }
+          $app = "$env:ProgramFiles\RelayPony"
+          if (Test-Path "$app\portable.txt") { throw 'The installer carries the portable marker.' }
+          $links = Get-ChildItem "$env:PUBLIC\Desktop", "$env:USERPROFILE\Desktop", "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -Filter *.lnk -ErrorAction SilentlyContinue
+          $names = $links.Name
+          if ($names -contains 'relaypony-cli.lnk') { throw 'The installer made a shortcut for relaypony-cli.' }
+          if ($names -notcontains 'RelayPony.lnk') { throw 'The installer made no shortcut for RelayPony.' }
+          ./packaging/windows/smoke-test.ps1 $app
       # The portable copy: the same app image the installer wraps, zipped, with the marker file
       # that tells the app to keep its data in a "data" folder beside the exe. Built after the msi
       # so the marker can never end up inside the installer.
@@ -161,6 +174,9 @@ jobs:
           if (-not (Test-Path "$app/RelayPony.exe")) { Get-ChildItem build/compose/binaries/main/app -Recurse -Depth 2; throw "RelayPony.exe not found in $app" }
           Copy-Item packaging/windows/portable.txt "$app/portable.txt"
           Compress-Archive -Path $app -DestinationPath RelayPony-windows-portable.zip
+          # Tested on a copy: running a portable app writes its identity into the "data" folder beside it.
+          Copy-Item $app portable-check -Recurse
+          ./packaging/windows/smoke-test.ps1 portable-check
       - uses: actions/upload-artifact@v4
         with:
           name: msi

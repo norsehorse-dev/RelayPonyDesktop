@@ -30,6 +30,8 @@
     <string name="d_imported_addresses">%1$d 台のペア設定済みデバイスをインポートしました。</string>
     <string name="d_imported_identity">%1$d 台のペア設定済みデバイスをインポートしました。インポートした ID に切り替えるには、RelayPony を終了してもう一度開いてください。</string>
     <string name="d_importing">インポート中…</string>
+    <string name="d_inbox_blocked">RelayPony は現在ファイルを保存できません</string>
+    <string name="d_inbox_blocked_d">%1$s に書き込めません。フォルダが別のドライブにある場合は、ドライブが接続されているか確認してください。それまで、このコンピュータはファイルを受け付けません。</string>
     <string name="d_inbox_delete_msg">「%1$s」を削除しますか？ ダウンロード内の RelayPony フォルダからファイルが削除されます。</string>
     <string name="d_inbox_empty">送られてきたファイルは、ここと、ダウンロード内の RelayPony フォルダに表示されます。まずは上部のペアアイコンをクリックして、もう一方のデバイスとペア設定してください。</string>
     <string name="d_mdns_failed">mDNS で通知できませんでした。ビーコンは動作しているため、他のデバイスは引き続きこのコンピューターを見つけられます。アドレスは「詳細設定」で確認できます。</string>
@@ -43,6 +45,7 @@
     <string name="d_ob_how_body">ファイルは自分のデバイス間を直接、ずっと暗号化されたまま移動します。QRコードをスキャンするか短い単語コードを入力して一度ペア設定すれば、同じネットワークでもインターネット経由でも送信できます。</string>
     <string name="d_ob_welcome_body">ファイルを自分のデバイス間で直接送ります。エンドツーエンドで暗号化。クラウドもアカウントも不要です。</string>
     <string name="d_open_folder">フォルダを開く</string>
+    <string name="d_open_folder_failed">フォルダ %1$s を開けませんでした。</string>
     <string name="d_p2p_available">Wi-Fi Direct を使用できます。</string>
     <string name="d_p2p_checking">Wi-Fi Direct の対応状況を確認中…</string>
     <string name="d_p2p_connecting">%1$s に接続中。スマホで招待を承認してください…</string>
@@ -68,6 +71,7 @@
     <string name="d_receive_toggle_d">このネットワークとインターネットの両方で受信します。新しい転送の受け入れを止めるにはオフにしてください。</string>
     <string name="d_receiving_header">受信</string>
     <string name="d_receiving_off">受信はオフになっています。「設定」の「詳細設定」でオンにしてください。</string>
+    <string name="d_refused_folder">%1$s は現在ファイルを保存できません。そのデバイスで RelayPony を開いて理由を確認してください。</string>
     <string name="d_relay_checking">リレーを確認中…</string>
     <string name="d_relay_ok">リレーに接続でき、プライベート受信箱と単語コードに対応しています。</string>
     <string name="d_relay_old">リレーに接続できないか、古いリレーです。インターネット経由の送信は引き続き使えますが、このコンピューターではプライベート受信箱と単語コードを使えません。</string>

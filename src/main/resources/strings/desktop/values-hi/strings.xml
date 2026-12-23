@@ -30,6 +30,8 @@
     <string name="d_imported_addresses">%1$d युग्मित डिवाइस आयात किए गए।</string>
     <string name="d_imported_identity">%1$d युग्मित डिवाइस आयात किए गए। आयात की गई पहचान पर जाने के लिए RelayPony बंद करके फिर से खोलें।</string>
     <string name="d_importing">आयात किया जा रहा है…</string>
+    <string name="d_inbox_blocked">RelayPony अभी फ़ाइलें सहेज नहीं सकता</string>
+    <string name="d_inbox_blocked_d">%1$s में लिखा नहीं जा सकता। अगर वह फ़ोल्डर किसी दूसरी ड्राइव पर है, तो जाँचें कि ड्राइव जुड़ी हुई है। तब तक यह कंप्यूटर फ़ाइलें स्वीकार नहीं करेगा।</string>
     <string name="d_inbox_delete_msg">\"%1$s\" हटाएँ? इससे फ़ाइल आपके Downloads के RelayPony फ़ोल्डर से हट जाएगी।</string>
     <string name="d_inbox_empty">लोग जो फ़ाइलें आपको भेजते हैं वे यहाँ और आपके Downloads के RelayPony फ़ोल्डर में दिखती हैं। शुरू करने के लिए दूसरे डिवाइस से युग्मित करें: ऊपर युग्मन आइकन पर क्लिक करें।</string>
     <string name="d_mdns_failed">mDNS विज्ञापित नहीं कर सका। बीकन अब भी चल रहा है, इसलिए दूसरे डिवाइस अब भी इस कंप्यूटर को ढूँढ सकते हैं, और इसके पते उन्नत में हैं।</string>
@@ -43,6 +45,7 @@
     <string name="d_ob_how_body">फ़ाइलें आपके डिवाइस के बीच सीधे जाती हैं, पूरे रास्ते एन्क्रिप्टेड। एक बार QR कोड स्कैन करके या छोटा शब्द कोड टाइप करके युग्मित करें, फिर एक ही नेटवर्क पर या इंटरनेट पर भेजें।</string>
     <string name="d_ob_welcome_body">फ़ाइलें सीधे अपने डिवाइस के बीच भेजें। पूरी तरह एन्क्रिप्टेड। कोई क्लाउड नहीं, कोई खाता नहीं।</string>
     <string name="d_open_folder">फ़ोल्डर खोलें</string>
+    <string name="d_open_folder_failed">फ़ोल्डर %1$s खोला नहीं जा सका।</string>
     <string name="d_p2p_available">Wi-Fi Direct उपलब्ध है।</string>
     <string name="d_p2p_checking">Wi-Fi Direct सपोर्ट की जाँच की जा रही है…</string>
     <string name="d_p2p_connecting">%1$s से कनेक्ट किया जा रहा है। फ़ोन पर आमंत्रण स्वीकार करें…</string>
@@ -68,6 +71,7 @@
     <string name="d_receive_toggle_d">इस नेटवर्क पर और इंटरनेट पर। नए ट्रांसफ़र स्वीकार करना बंद करने के लिए इसे बंद करें।</string>
     <string name="d_receiving_header">प्राप्त करना</string>
     <string name="d_receiving_off">प्राप्त करना बंद है। इसे सेटिंग्स, उन्नत में चालू करें।</string>
+    <string name="d_refused_folder">%1$s अभी फ़ाइलें सहेज नहीं सकता। कारण देखने के लिए वहाँ RelayPony खोलें।</string>
     <string name="d_relay_checking">रिले की जाँच की जा रही है…</string>
     <string name="d_relay_ok">रिले तक पहुँचा जा सकता है और यह निजी इनबॉक्स और शब्द कोड सपोर्ट करता है।</string>
     <string name="d_relay_old">रिले तक नहीं पहुँचा जा सका, या यह पुराना रिले है। इंटरनेट पर भेजना अब भी काम करता है, लेकिन यह कंप्यूटर निजी इनबॉक्स या शब्द कोड का उपयोग नहीं कर सकता।</string>

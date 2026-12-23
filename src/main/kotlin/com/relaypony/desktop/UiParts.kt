@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -118,4 +120,29 @@ fun ProblemDialog(problem: DesktopController.Problem, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(tr("pair_ok")) } },
     )
+}
+
+/** Why this computer isn't taking files: the folder they go to can't be written to. */
+@Composable
+fun InboxBlockedNote(c: DesktopController) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatusText(tr("d_inbox_blocked"), Icons.Filled.ErrorOutline, MaterialTheme.colorScheme.error)
+        Text(tr("d_inbox_blocked_d", c.inboxPath), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The last receive that didn't finish, with the raw reason behind Details for a bug report. */
+@Composable
+fun ReceiveProblemRow(problem: DesktopController.Problem, onDismiss: () -> Unit) {
+    var showDetail by remember(problem) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(problem.text, style = MaterialTheme.typography.bodyLarge)
+        if (showDetail && problem.detail != null) {
+            SelectionContainer { Text(problem.detail, style = MonoStyle, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { showDetail = !showDetail }) { Text(tr(if (showDetail) "d_hide_details" else "d_details")) }
+            TextButton(onClick = onDismiss) { Text(tr("req_dismiss")) }
+        }
+    }
 }

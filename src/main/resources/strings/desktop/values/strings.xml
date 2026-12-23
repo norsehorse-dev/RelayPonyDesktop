@@ -32,6 +32,8 @@
     <string name="d_imported_addresses">Imported %1$d paired device(s).</string>
     <string name="d_imported_identity">Imported %1$d paired device(s). Quit and reopen RelayPony to switch to the imported identity.</string>
     <string name="d_importing">Importing…</string>
+    <string name="d_inbox_blocked">RelayPony can\'t save files right now</string>
+    <string name="d_inbox_blocked_d">It can\'t write to %1$s. If that folder is on another drive, check that the drive is connected. Until then, this computer doesn\'t accept files.</string>
     <string name="d_inbox_delete_msg">Delete \"%1$s\"? This removes the file from the RelayPony folder in your Downloads.</string>
     <string name="d_inbox_empty">Files people send you show up here and in the RelayPony folder in your Downloads. To get started, pair with the other device: click the pair icon at the top.</string>
     <string name="d_mdns_failed">mDNS could not advertise. The beacon is still running, so other devices can still find this computer, and its addresses are under Advanced.</string>
@@ -45,6 +47,7 @@
     <string name="d_ob_how_body">Files travel directly between your devices, encrypted the whole way. Pair once by scanning a QR code or typing a short word code, then send on the same network or over the internet.</string>
     <string name="d_ob_welcome_body">Send files straight between your devices. Encrypted end to end. No cloud, no account.</string>
     <string name="d_open_folder">Open folder</string>
+    <string name="d_open_folder_failed">The folder %1$s couldn\'t be opened.</string>
     <string name="d_p2p_available">Wi-Fi Direct is available.</string>
     <string name="d_p2p_checking">Checking Wi-Fi Direct support…</string>
     <string name="d_p2p_connecting">Connecting to %1$s. Accept the invitation on the phone…</string>
@@ -70,6 +73,7 @@
     <string name="d_receive_toggle_d">Over this network and over the internet. Turn off to stop accepting new transfers.</string>
     <string name="d_receiving_header">Receiving</string>
     <string name="d_receiving_off">Receiving is turned off. Turn it on under Settings, Advanced.</string>
+    <string name="d_refused_folder">%1$s can\'t save files right now. Open RelayPony there to see why.</string>
     <string name="d_relay_checking">Checking the relay…</string>
     <string name="d_relay_ok">The relay is reachable and supports private inboxes and word codes.</string>
     <string name="d_relay_old">The relay can\'t be reached, or it\'s an older one. Sending over the internet still works, but this computer can\'t use a private inbox or word codes.</string>

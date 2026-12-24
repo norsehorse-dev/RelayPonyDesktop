@@ -63,11 +63,13 @@ object Config {
     val listenPort: Int =
         System.getenv("RELAYPONY_PORT")?.trim()?.toIntOrNull()?.takeIf { it in 0..65535 } ?: DEFAULT_PORT
 
-    /** The auto-detected default name (env override, else hostname, else a friendly fallback). */
-    val deviceName: String =
+    /** The auto-detected default name (env override, else hostname, else a friendly fallback). Looked
+     *  up when first asked for: finding the hostname can stall for seconds on some networks. */
+    val deviceName: String by lazy {
         System.getenv("RELAYPONY_NAME")?.takeIf { it.isNotBlank() }
             ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: "${System.getProperty("user.name") ?: "Desktop"}'s computer"
+    }
 
     /** The name this device actually goes by: a user-saved override if present, else [deviceName].
      *  RELAYPONY_NAME still wins so a scripted/server deploy can pin a name regardless of the file. */

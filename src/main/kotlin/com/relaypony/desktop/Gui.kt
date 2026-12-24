@@ -71,38 +71,75 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.relaypony.session.pairing.SasV2
 import com.relaypony.session.wan.RelayUrls
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.CompletableFuture
 
-/** The graphical app: a device you can leave open to send and receive, on the reused core. */
+/**
+ * The graphical app: a device you can leave open to send and receive, on the reused core.
+ *
+ * Opening the window and loading the app (strings, keys, paired devices) each take a good part of
+ * the launch and neither needs the other, so they run side by side (issue #7). The window shows
+ * the plain background until the app is loaded.
+ */
 fun cmdGui() {
-    setDockIcon()   // best-effort macOS dock icon while running
-    I18n.init(DesktopSettings().lang)
-    StartupTrace.mark("settings loaded")
+    val loading = CompletableFuture<DesktopController>()
+    Thread({
+        try {
+            I18n.init(DesktopSettings().lang)
+            I18n.t("app_name")                       // reads the string files now, not on the first frame
+            StartupTrace.mark("strings loaded")
+            loading.complete(DesktopController())
+        } catch (t: Throwable) {
+            loading.completeExceptionally(t)
+        }
+    }, "relaypony-load").apply { isDaemon = true; start() }
+
     application {
-        val controller = remember { DesktopController() }
+        var controller by remember { mutableStateOf<DesktopController?>(null) }
+        // Handed over on the event thread, so nothing draws state another thread is still filling in.
+        LaunchedEffect(Unit) { controller = loading.await() }
         var themeMode by remember { mutableStateOf(Config.loadTheme()) }
         Window(
             onCloseRequest = ::exitApplication,
             title = "RelayPony",
-            icon = painterResource("relaypony.png"),
+            icon = painterResource("relaypony-window.png"),
             state = rememberWindowState(width = 940.dp, height = 660.dp),
         ) {
             val dark = resolveDark(themeMode)
             LaunchedEffect(dark) { matchTitleBar(window, dark) }
-            LaunchedEffect(Unit) {
-                // The second frame starts once the first has been drawn.
-                withFrameNanos { }
-                withFrameNanos { }
-                StartupTrace.mark("first frame drawn")
-            }
             RelayPonyTheme(dark) {
-                AppShell(controller, themeMode) { mode ->
-                    themeMode = mode
-                    Config.saveTheme(mode)
+                val c = controller
+                if (c == null) {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
+                    MarkOnceDrawn("window drawn")
+                } else {
+                    AppShell(c, themeMode) { mode ->
+                        themeMode = mode
+                        Config.saveTheme(mode)
+                    }
+                    MarkOnceDrawn("app drawn")
+                    if (System.getenv("RELAYPONY_EXIT_WHEN_DRAWN") == "1") {
+                        // The Windows build runs the app once to see which classes a launch needs.
+                        LaunchedEffect(Unit) { delay(2_000); exitApplication() }
+                    }
+                    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { setDockIcon() } }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MarkOnceDrawn(step: String) {
+    LaunchedEffect(step) {
+        // The second frame starts once the first has been drawn.
+        withFrameNanos { }
+        withFrameNanos { }
+        StartupTrace.mark(step)
     }
 }
 
@@ -117,7 +154,10 @@ private fun matchTitleBar(window: javax.swing.RootPaneContainer, dark: Boolean) 
     }
 }
 
+/** The dock icon for ./gradlew run. A packaged app has its own, and other systems have no dock. */
 private fun setDockIcon() {
+    if (System.getProperty("jpackage.app-path") != null) return
+    if (!System.getProperty("os.name").orEmpty().lowercase().contains("mac")) return
     runCatching {
         val stream = Thread.currentThread().contextClassLoader?.getResourceAsStream("relaypony.png") ?: return
         val image = javax.imageio.ImageIO.read(stream) ?: return

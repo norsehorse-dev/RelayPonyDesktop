@@ -59,6 +59,7 @@ class DesktopController {
     private val routes = FilePeerRouteStore()
     private val settings = DesktopSettings()
     private val inbox = ReceiveFolder.dir
+    init { StartupTrace.mark("receive folder found") }
 
     /** RELAYPONY_DEBUG=1: a timestamped trace of internet transfers on stderr, for tracking a failure. */
     private val debugOn = System.getenv("RELAYPONY_DEBUG") == "1"
@@ -517,8 +518,7 @@ class DesktopController {
         }
         refreshPaired()
         // An unreachable folder lists as empty, and the log must not forget its senders over that.
-        if (inboxBlocked) watchInbox() else loadReceived()
-        checkRelayFeatures()
+        if (!inboxBlocked) loadReceived()
         pqExchange.allowKeyChange = { !settings.requirePq }
         pqExchange.onEvent = { ev ->
             pqRevision++
@@ -528,8 +528,6 @@ class DesktopController {
                 is PqExchange.Event.Ready -> Unit
             }
         }
-        // Pairs made before 5.0, and any exchange a lost message left unfinished.
-        ui { trust.all().forEach { pqExchange.start(it.recipientHandle) } }
         StartupTrace.mark("controller ready")
     }
 
@@ -738,8 +736,16 @@ class DesktopController {
 
     // ---- Receiving: always on while the app is open (plan section 9.1) ----
 
-    /** Start everything at launch: discovery, the LAN listener and the internet receiver. */
+    /**
+     * Start everything at launch: discovery, the LAN listener and the internet receiver. Call once,
+     * on the event thread. The constructor runs on another thread while the window opens, so
+     * whatever posts to the event thread or starts background work waits until here.
+     */
     fun start() {
+        if (inboxBlocked) watchInbox()
+        checkRelayFeatures()
+        // Pairs made before 5.0, and any exchange a lost message left unfinished.
+        trust.all().forEach { pqExchange.start(it.recipientHandle) }
         startBrowsing()
         startReceiving()
     }

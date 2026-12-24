@@ -65,18 +65,34 @@ try {
   if ($null -ne $before) { Set-ItemProperty $key $id $before -Type ExpandString } else { Remove-ItemProperty $key $id -ErrorAction SilentlyContinue }
 }
 
-# #7: startup, measured and printed. No limit yet, so a slow runner can't fail the build, and a
-# runner with no desktop just prints fewer lines.
-$env:RELAYPONY_DEBUG = '1'
-foreach ($n in 1..3) {
-  $trace = Join-Path $work "startup-$n.log"
-  $p = Start-Process $cli -ArgumentList 'gui' -RedirectStandardError $trace -RedirectStandardOutput "$trace.out" -PassThru -NoNewWindow
-  for ($i = 0; $i -lt 40 -and -not ((Test-Path $trace) -and (Select-String -Quiet 'first frame drawn' $trace)); $i++) { Start-Sleep 1 }
-  Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-  Start-Sleep 1
-  Write-Host "startup, run $n"
-  Select-String 'relaypony startup' $trace | ForEach-Object { Write-Host "  $($_.Line)" }
+# #7: the archive of classes has to be there and still be accepted after being installed or
+# unzipped. Java says nothing when it turns one down, the app is only slow again. It applies when
+# the app starts in its own folder; every check above ran from another one.
+# _JAVA_OPTIONS because Java applies it last, after the options in the app's own cfg file.
+$classes = Join-Path $work 'classes.log'
+$env:_JAVA_OPTIONS = "-Xlog:class+load:file='$classes'"
+Push-Location $App
+$r = Run @('version')
+Pop-Location
+$env:_JAVA_OPTIONS = $null
+Check 'startup archive is used' ((Test-Path $classes) -and (Select-String -Quiet 'com\.relaypony\.desktop\.MainKt source: shared objects file' $classes)) $r.Text
+
+# Startup, measured and printed, with the archive and without. No limit, so a slow runner can't
+# fail the build.
+foreach ($mode in 'with the archive', 'without it') {
+  $env:RELAYPONY_DEBUG = '1'
+  $env:_JAVA_OPTIONS = if ($mode -eq 'without it') { '-Xshare:off' } else { $null }
+  foreach ($n in 1..3) {
+    $trace = Join-Path $work "startup-$($mode.Replace(' ', '-'))-$n.log"
+    $p = Start-Process $cli -ArgumentList 'gui' -WorkingDirectory $App -RedirectStandardError $trace -RedirectStandardOutput "$trace.out" -PassThru -NoNewWindow
+    for ($i = 0; $i -lt 40 -and -not ((Test-Path $trace) -and (Select-String -Quiet 'app drawn' $trace)); $i++) { Start-Sleep 1 }
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep 1
+    Write-Host "startup $mode, run $n"
+    Select-String 'relaypony startup' $trace | ForEach-Object { Write-Host "  $($_.Line)" }
+  }
 }
+$env:_JAVA_OPTIONS = $null
 
 if ($script:failed) { throw "$($script:failed) check(s) failed" }
 Write-Host 'All checks passed.'

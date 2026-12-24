@@ -100,7 +100,8 @@ ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run "$APPDIR" 
 
 ### Windows (`.msi`)
 
-Install a JDK 17 and **WiX Toolset 3.x** — jpackage shells out to WiX's `candle.exe`/`light.exe`, and
+Install a JDK 17 to compile with, a JDK 21 to run Gradle on (the app ships with that one, and the
+startup archive needs it) and **WiX Toolset 3.x** — jpackage shells out to WiX's `candle.exe`/`light.exe`, and
 WiX 4/5 will not work. `choco install wixtoolset` gets 3.14. Then, at the repo root:
 
 ```bat

@@ -1,7 +1,9 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeUnit
 
 plugins {
     kotlin("jvm") version "2.2.10"
@@ -216,6 +218,76 @@ compose.desktop {
     }
 }
 
+/**
+ * Faster startup (#7). Most of a launch goes on finding, reading and checking several thousand
+ * classes. Java can load them from an archive prepared beforehand, which about halves the time to a
+ * usable window. This runs the finished app once with an empty profile, archives the classes that
+ * launch used beside its jars, and points both programs at the archive.
+ *
+ * Java ignores an archive whose jars have moved or changed, and an installer or a zip does both to
+ * them. Two things get around that, both checked by smoke-test.ps1 on an installed copy:
+ * - Paths. JDK 19 and later match the jars by name, but still look each one up where it was when the
+ *   archive was made. So the archive is made with paths relative to the app's folder. They are found
+ *   when the app starts in its own folder, as its shortcuts and a double-click do. Started from
+ *   anywhere else (a terminal, mostly) it runs without the archive.
+ * - Dates. They are only compared when the archive has one, and a jar dated 1970 (zero) counts as
+ *   having none, so the jars carry that date while the archive is made. Sizes are still compared.
+ * With an older JDK, or if the run fails, the app is built without the archive: it starts slower
+ * and is otherwise the same.
+ */
+fun addStartupArchive(image: File) {
+    val runtime = image.resolve("runtime/release").readLines().firstOrNull { it.startsWith("JAVA_VERSION=") }.orEmpty()
+    val major = Regex("""\d+""").find(runtime)?.value?.toInt() ?: 0
+    if (major < 19) {
+        logger.warn("RelayPony: no startup archive. It needs Gradle to run on JDK 19 or newer, and this is $runtime.")
+        return
+    }
+    val app = image.resolve("app")
+    val archive = app.resolve("relaypony.jsa")
+    val work = Files.createTempDirectory("relaypony-startup").toFile()
+    val jars = app.listFiles().orEmpty().filter { it.name.endsWith(".jar") }
+    val cfgs = listOf("RelayPony.cfg", "relaypony-cli.cfg").map { app.resolve(it) }.associateWith { it.readText() }
+    val mainCfg = cfgs.keys.first()
+    try {
+        jars.forEach { it.setLastModified(0) }
+        val classpath = "app.classpath=\$APPDIR"
+        if (classpath !in cfgs.getValue(mainCfg)) throw GradleException("no $classpath in ${mainCfg.path}")
+        mainCfg.writeText(cfgs.getValue(mainCfg).replace(classpath, "app.classpath=app"))
+        work.resolve("relaypony").mkdirs()
+        work.resolve("relaypony/settings.properties").writeText("onboarded=true\nlan_only=true\n")
+        val log = work.resolve("run.log")
+        val run = ProcessBuilder(image.resolve("RelayPony.exe").path).directory(image).redirectErrorStream(true).redirectOutput(log).apply {
+            environment()["APPDATA"] = work.path
+            environment()["RELAYPONY_EXIT_WHEN_DRAWN"] = "1"
+            environment()["RELAYPONY_PORT"] = "0"
+            environment()["JAVA_TOOL_OPTIONS"] = "\"-XX:ArchiveClassesAtExit=${archive.path}\""
+        }.start()
+        if (!run.waitFor(3, TimeUnit.MINUTES)) run.destroyForcibly().waitFor()
+        if (!archive.isFile) {
+            logger.warn("RelayPony: no startup archive. The app's own run said:\n${log.readText()}")
+            return
+        }
+        archive.setWritable(true)
+        cfgs.forEach { (cfg, text) ->
+            val section = "[JavaOptions]"
+            if (section !in text) throw GradleException("no $section in ${cfg.path}")
+            // Not using the archive is no error, and Java would report it on stdout, in a script's input.
+            cfg.writeText(text.replaceFirst(section, listOf(
+                section,
+                "java-options=-XX:SharedArchiveFile=\$APPDIR/${archive.name}",
+                "java-options=-Xlog:disable",
+                "java-options=-Xlog:all=error:stderr",
+            ).joinToString(System.lineSeparator())))
+        }
+        logger.lifecycle("RelayPony: startup archive written, ${archive.length() / (1 shl 20)} MB")
+    } finally {
+        if ("app.classpath=app" in mainCfg.readText()) mainCfg.writeText(cfgs.getValue(mainCfg))
+        // The archive has no date for them, so they can have a real one, which zip and msi want.
+        jars.forEach { it.setLastModified(System.currentTimeMillis()) }
+        work.deleteRecursively()
+    }
+}
+
 // Windows: a second, console program for the command line (#8). RelayPony.exe is a windowed program,
 // so a terminal shows none of its output; turning its console on would open a terminal window with
 // the app. Same runtime, jars and main class, so relaypony-cli.exe adds only a small launcher.
@@ -223,7 +295,24 @@ compose.desktop {
 // jpackage 17 gives every launcher it knows of a Start menu entry and a desktop shortcut, and has no
 // setting against it. So the .msi is built from the finished app image, with the console launcher
 // taken off the image's own list: the file is still installed, without the shortcuts.
-if (hostOs.contains("win")) {
+if (hostOs.startsWith("windows")) {
+    // jlink leaves out the archive of Java's own classes, which the app's archive builds on.
+    tasks.withType<AbstractJLinkTask>().configureEach {
+        doLast {
+            val home = destinationDir.get().asFile
+            val java = home.resolve("bin/java.exe")          // stripped from the image, borrowed for the dump
+            File(javaHome.get(), "bin/java.exe").copyTo(java, overwrite = true)
+            try {
+                val code = ProcessBuilder(java.path, "-Xshare:dump").redirectErrorStream(true)
+                    .redirectOutput(temporaryDir.resolve("base-archive.log")).start().waitFor()
+                if (code != 0) throw GradleException("java -Xshare:dump failed, see ${temporaryDir.resolve("base-archive.log")}")
+                home.resolve("lib/server").walk().plus(home.resolve("bin/server").walk())
+                    .filter { it.name.endsWith(".jsa") }.forEach { it.setWritable(true) }
+            } finally {
+                java.delete()
+            }
+        }
+    }
     val appImageDir = layout.buildDirectory.dir("compose/binaries/main/app/RelayPony")
     val cliLauncher = file("packaging/windows/relaypony-cli.properties")
     tasks.withType<AbstractJPackageTask>().configureEach {
@@ -234,10 +323,12 @@ if (hostOs.contains("win")) {
                 freeArgs.addAll("--add-launcher", "\"relaypony-cli=${cliLauncher.invariantSeparatorsPath}\"")
                 doLast {
                     val list = appImageDir.get().file("app/.jpackage.xml").asFile
-                    val entry = Regex("""\s*<add-launcher>relaypony-cli</add-launcher>""")
+                    // JDK 17 writes the name as text, later ones as an attribute.
+                    val entry = Regex("""\s*<add-launcher(>relaypony-cli</add-launcher>|\s[^>]*name="relaypony-cli"[^>]*(/>|>\s*</add-launcher>))""")
                     val before = list.readText()
                     if (!entry.containsMatchIn(before)) throw GradleException("relaypony-cli is not listed in ${list.path}")
                     list.writeText(before.replace(entry, ""))
+                    addStartupArchive(appImageDir.get().asFile)
                 }
             }
             "packageMsi" -> {

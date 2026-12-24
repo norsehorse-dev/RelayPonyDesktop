@@ -31,16 +31,17 @@ $agent = "-agentlib:native-image-agent=config-merge-dir=$(& $slash $work)/meta"
 New-Item -ItemType Directory "$work/meta" | Out-Null
 $common = @('--enable-native-access=ALL-UNNAMED', '-Dcompose.application.configure.swing.globals=true', "-Dskiko.library.path=$(& $slash $image)")
 Set-Content "$work/java.args" (@($common) + '-cp' + "`"$cp`"" + 'com.relaypony.desktop.MainKt')
-foreach ($command in 'selftest', 'pair --word-code 47-lantern-orbit-maple', 'doctor') {
+foreach ($command in 'selftest', 'relay-check', 'pair --word-code 47-lantern-orbit-maple', 'doctor') {
   & $java $agent "@$work/java.args" $command.Split(' ') 2>&1 | Select-Object -Last 2 | Out-Host
 }
 $env:RELAYPONY_EXIT_WHEN_DRAWN = '1'
 & $java $agent "@$work/java.args" 2>&1 | Select-Object -Last 5 | Out-Host
 $env:RELAYPONY_EXIT_WHEN_DRAWN = $null
 
-# 2. Compile.
+# 2. Compile. HTTPS and the Windows character sets are left out unless asked for: without the first
+#    nothing reaches the relay, without the second JNA complains on every run.
 Set-Content "$work/native.args" @(
-  '-Ob', '--no-fallback', '--enable-native-access=ALL-UNNAMED', '-H:+UnlockExperimentalVMOptions'
+  '-Ob', '--no-fallback', '--enable-native-access=ALL-UNNAMED', '--enable-url-protocols=http,https', '-H:+UnlockExperimentalVMOptions', '-H:+AddAllCharsets'
   "-H:ConfigurationFileDirectories=$(& $slash $work)/meta,$(& $slash $PWD)/packaging/native"
   '-cp', "`"$cp`"", '-o', "$(& $slash $app)/relaypony-native", 'com.relaypony.desktop.MainKt')
 $tool = Get-ChildItem "$env:GRAAL/bin" -Filter 'native-image.*' | Where-Object Extension -in '.exe', '.cmd' | Select-Object -First 1
@@ -60,7 +61,9 @@ Get-ChildItem $app -Recurse -File | ForEach-Object { '{0,12:N0}  {1}' -f $_.Leng
 # 4. Try it.
 Profile 'try'
 $t = & $exe @flags selftest 2>&1 | Out-String; Say ($LASTEXITCODE -eq 0 -and $t -match 'OK:') 'selftest' $t
-$t = & $exe @flags pair --word-code 47-lantern-orbit-maple 2>&1 | Out-String; Say ($t -notmatch "aren't available|Exception") 'word code library loads' $t
+$t = & $exe @flags relay-check 2>&1 | Out-String; Say ($LASTEXITCODE -eq 0) 'every relay call works' $t
+# Nobody is on the other end, so the right answer is to wait and give up. It takes two minutes.
+$t = & $exe @flags pair --word-code 47-lantern-orbit-maple 2>&1 | Out-String; Say ($t -match 'Nobody entered the code in time' -and $t -notmatch 'Exception') 'word codes reach the relay' $t
 $t = & $exe @flags doctor 2>&1 | Out-String; Say ($t -match 'Received files\s+folder:\s+\S') 'doctor' $t
 $t
 $log = "$work/rx.log"

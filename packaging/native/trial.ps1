@@ -37,16 +37,29 @@ foreach ($command in 'selftest', 'relay-check', 'pair --word-code 47-lantern-orb
 $env:RELAYPONY_EXIT_WHEN_DRAWN = '1'
 & $java $agent "@$work/java.args" 2>&1 | Select-Object -Last 5 | Out-Host
 $env:RELAYPONY_EXIT_WHEN_DRAWN = $null
+# The file and folder pickers, the clipboard and "Open folder". What Windows' dialog code looks up is
+# only known once a dialog has been open, and a native program that misses any of it is closed on the spot.
+New-Item -ItemType Directory "$work/probe" | Out-Null
+& "$env:GRAAL/bin/javac.exe" -encoding UTF-8 -d "$work/probe" packaging/native/DialogProbe.java
+"Dialogs under Java:"
+$underJava = & $java $agent -cp "$work/probe" DialogProbe 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match '^(ok|FAIL)' }
+$underJava
 
 # 2. Compile. HTTPS and the Windows character sets are left out unless asked for: without the first
 #    nothing reaches the relay, without the second JNA complains on every run.
 Set-Content "$work/native.args" @(
-  '-Ob', '--no-fallback', '--enable-native-access=ALL-UNNAMED', '--enable-url-protocols=http,https', '-H:+UnlockExperimentalVMOptions', '-H:+AddAllCharsets'
+  '-Ob', '--no-fallback', '-march=x86-64-v2', '--enable-native-access=ALL-UNNAMED', '--enable-url-protocols=http,https', '-H:+UnlockExperimentalVMOptions', '-H:+AddAllCharsets'
   "-H:ConfigurationFileDirectories=$(& $slash $work)/meta,$(& $slash $PWD)/packaging/native"
   '-cp', "`"$cp`"", '-o', "$(& $slash $app)/relaypony-native", 'com.relaypony.desktop.MainKt')
 $tool = Get-ChildItem "$env:GRAAL/bin" -Filter 'native-image.*' | Where-Object Extension -in '.exe', '.cmd' | Select-Object -First 1
 & $tool.FullName "@$work/native.args"
 if ($LASTEXITCODE -ne 0) { throw "native-image exited with $LASTEXITCODE" }
+Set-Content "$work/probe.args" @(
+  '-Ob', '--no-fallback', '-march=x86-64-v2', '-H:+UnlockExperimentalVMOptions', '-H:+AddAllCharsets'
+  "-H:ConfigurationFileDirectories=$(& $slash $work)/meta,$(& $slash $PWD)/packaging/native"
+  '-cp', "`"$(& $slash $work)/probe`"", '-o', "$(& $slash $work)/probe/dialog-probe", 'DialogProbe')
+& $tool.FullName "@$work/probe.args" | Select-Object -Last 2
+if ($LASTEXITCODE -ne 0) { throw "native-image exited with $LASTEXITCODE for the dialog probe" }
 
 # 3. What the program needs beside it: the window library, and what Java's desktop code looks for.
 Copy-Item "$image/skiko-windows-x64.dll", "$image/icudtl.dat" $app -ErrorAction SilentlyContinue
@@ -76,6 +89,12 @@ $t = & $exe @flags send "$work/big.bin" --to $handle --host 127.0.0.1 --port 459
 Start-Sleep 2
 Say ((Test-Path "$work/in/big.bin") -and (Get-FileHash "$work/in/big.bin").Hash -eq (Get-FileHash "$work/big.bin").Hash) '50 MB transfer arrives intact' $t
 Stop-Process -Id $rx.Id -Force -ErrorAction SilentlyContinue
+
+"Dialogs as a native program:"
+$native = & "$work/probe/dialog-probe.exe" "-Djava.home=$app" 2>&1 | ForEach-Object { "$_" }
+$native | Select-Object -First 60
+$dialogs = $native | Where-Object { $_ -match '^(ok|FAIL)' }
+Say ($underJava.Count -ge 6 -and ($dialogs -join "`n") -eq ($underJava -join "`n")) 'dialogs do what they do under Java'
 
 Profile 'window'
 $env:RELAYPONY_DEBUG = '1'

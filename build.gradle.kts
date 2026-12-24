@@ -238,8 +238,14 @@ compose.desktop {
 fun addStartupArchive(image: File) {
     val runtime = image.resolve("runtime/release").readLines().firstOrNull { it.startsWith("JAVA_VERSION=") }.orEmpty()
     val major = Regex("""\d+""").find(runtime)?.value?.toInt() ?: 0
+    // On CI, where the released files come from, a missing archive stops the build instead.
+    fun without(why: String) {
+        val message = "RelayPony: no startup archive. $why"
+        if (System.getenv("CI") != null) throw GradleException(message)
+        logger.warn(message)
+    }
     if (major < 19) {
-        logger.warn("RelayPony: no startup archive. It needs Gradle to run on JDK 19 or newer, and this is $runtime.")
+        without("It needs Gradle to run on JDK 19 or newer, and this is $runtime.")
         return
     }
     val app = image.resolve("app")
@@ -264,7 +270,7 @@ fun addStartupArchive(image: File) {
         }.start()
         if (!run.waitFor(3, TimeUnit.MINUTES)) run.destroyForcibly().waitFor()
         if (!archive.isFile) {
-            logger.warn("RelayPony: no startup archive. The app's own run said:\n${log.readText()}")
+            without("The app's own run ended with ${run.exitValue()} and said:\n${log.readText()}")
             return
         }
         archive.setWritable(true)

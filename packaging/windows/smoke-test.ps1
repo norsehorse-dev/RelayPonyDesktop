@@ -73,9 +73,18 @@ $classes = Join-Path $work 'classes.log'
 $env:_JAVA_OPTIONS = "-Xlog:class+load:file='$classes'"
 Push-Location $App
 $r = Run @('version')
+$used = (Test-Path $classes) -and (Select-String -Quiet 'com\.relaypony\.desktop\.MainKt source: shared objects file' $classes)
+Check 'startup archive is used' $used
+if (-not $used) {
+  # Why not: whether it is there, what the program was told, and what Java says about it.
+  Get-ChildItem (Join-Path $App 'app'), (Join-Path $App 'runtime') -Recurse -Filter *.jsa | ForEach-Object { Write-Host "  $($_.Length) $($_.FullName)" }
+  Get-Content (Join-Path $App 'app/relaypony-cli.cfg') | Select-String 'java-options' | ForEach-Object { Write-Host "  $($_.Line)" }
+  if (Test-Path $classes) { Select-String 'desktop\.MainKt source' $classes | ForEach-Object { Write-Host "  $($_.Line)" } } else { Write-Host '  no class log was written' }
+  $env:_JAVA_OPTIONS = '-Xlog:cds*=info,class+path=info:stdout'
+  (Run @('version')).Text -split "`r?`n" | Where-Object { $_ -notmatch '\] ok$|checking shared classpath entry' } | Select-Object -First 60 | ForEach-Object { Write-Host "  $_" }
+}
 Pop-Location
 $env:_JAVA_OPTIONS = $null
-Check 'startup archive is used' ((Test-Path $classes) -and (Select-String -Quiet 'com\.relaypony\.desktop\.MainKt source: shared objects file' $classes)) $r.Text
 
 # Startup, measured and printed, with the archive and without. No limit, so a slow runner can't
 # fail the build.

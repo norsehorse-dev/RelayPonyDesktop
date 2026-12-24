@@ -1,0 +1,51 @@
+name: Native trial
+
+# Issue #7: whether RelayPony works as a GraalVM native program on Windows, and how fast it starts.
+# Runs on pushes to the native-trial branch only. Nothing here is published: the result is the log,
+# the screenshots and a folder to try in a VM, kept as run artifacts.
+
+on:
+  push:
+    branches: [native-trial]
+
+jobs:
+  windows:
+    name: Native build (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Rust
+        shell: bash
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - name: GraalVM
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest https://github.com/graalvm/graalvm-ce-builds/releases/download/jdk-25.0.1/graalvm-community-jdk-25.0.1_windows-x64_bin.zip -OutFile graal.zip
+          if ((Get-FileHash graal.zip).Hash -ne 'fde83c5ceec2c75560c747ccd9f314f90e4cf5c5287416e67c4ce442e344ca27') { throw 'GraalVM download does not match its checksum' }
+          Expand-Archive graal.zip C:\graal
+          "GRAAL=$((Get-ChildItem C:\graal -Directory).FullName)" | Out-File $env:GITHUB_ENV -Append
+      - name: Build the app
+        shell: pwsh
+        run: ./gradlew.bat createDistributable
+      - name: Build and try the native program
+        shell: pwsh
+        run: ./packaging/native/trial.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-trial
+          path: native-trial
+          if-no-files-found: ignore

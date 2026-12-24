@@ -80,3 +80,5 @@ foreach ($n in 1..3) {
 
 if ($script:failed) { throw "$($script:failed) check(s) failed" }
 Write-Host 'All checks passed.'
+# The last command run was one that is meant to fail, and its exit code would become this script's.
+exit 0

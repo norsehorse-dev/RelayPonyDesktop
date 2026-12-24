@@ -49,7 +49,8 @@ RelayPonyAndroid checkout, pass `-Prelaypony.androidDir=/path/to/RelayPonyAndroi
 ```
 
 jpackage builds an installer only for the OS it runs on, so build the `.dmg` on macOS and the
-`.deb` on a Linux host. The Java runtime is bundled into each installer — users need no separate JDK.
+`.deb` on a Linux host. Users need no separate JDK: the macOS and
+Linux installers carry the Java runtime, and the Windows one is a native program.
 
 Windows also gets a portable zip, `RelayPony-windows-portable.zip`: unzip it anywhere and run
 `RelayPony.exe`, with nothing installed. It keeps its identity, paired devices and settings in a

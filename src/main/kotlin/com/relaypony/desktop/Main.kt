@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
  * phones ship. Commands land incrementally; today: devices, receive, selftest.
  */
 fun main(args: Array<String>) {
+    NativeProgram.prepare()
     StartupTrace.mark("main")
     if (args.isEmpty() || args[0] == "gui") {     // double-click / bare run opens the GUI
         cmdGui()

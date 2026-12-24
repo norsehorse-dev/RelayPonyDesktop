@@ -100,36 +100,43 @@ ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run "$APPDIR" 
 
 ### Windows (`.msi`)
 
-Install a JDK 17 to compile with, a JDK 21 to run Gradle on (the app ships with that one, and the
-startup archive needs it) and **WiX Toolset 3.x** — jpackage shells out to WiX's `candle.exe`/`light.exe`, and
-WiX 4/5 will not work. `choco install wixtoolset` gets 3.14. Then, at the repo root:
+Windows ships a native program, compiled ahead of time with GraalVM, with no Java in it. Install a JDK 17
+to compile with, a JDK 21 to run Gradle on, **GraalVM CE 25** (put its folder in `GRAAL`), Visual Studio's
+C++ tools and **WiX Toolset 3.x** (jpackage shells out to WiX's `candle.exe`/`light.exe`, and WiX 4/5 will
+not work; `choco install wixtoolset` gets 3.14). Then, at the repo root:
 
 ```bat
-gradlew.bat packageMsi
+gradlew.bat createDistributable
+pwsh packaging/windows/build-native.ps1
+gradlew.bat packageMsi -Prelaypony.nativeApp=build/native/RelayPony
 ```
+
+`build-native.ps1` runs the Java app first, to record what it looks up on Windows, so it opens windows
+and presses keys for a minute. A feature that uses something new by name (a system dialog, a JNA call,
+a resource file) has to be reached by that run or be listed in
+`packaging/native/reachability-metadata.json`, or it fails in the native program only.
 
 The unsigned installer lands at `build\compose\binaries\main\msi\RelayPony-<version>.msi`. It is not
 code-signed, so Windows SmartScreen warns on first run — users click **More info -> Run anyway**.
 
-`relaypony-cli.exe` (the console program for the command line) comes from `createDistributable`, and
-the `.msi` is built from that same app image. The release workflow installs the `.msi`, then runs
-`packaging/windows/smoke-test.ps1` against it and the portable copy: output, exit codes, a moved
-Downloads folder and startup times. The times are printed in the log of each step.
+The app is `app\relaypony.dll`. `RelayPony.exe` and `relaypony-cli.exe` (the console program for the command
+line) are small launchers for it, from `packaging/windows/launcher.c`. The release workflow installs the
+`.msi`, then runs `packaging/windows/smoke-test.ps1` against it and the portable copy: output, exit codes,
+a moved Downloads folder, the relay, word codes, a transfer and the window.
 
 ### Windows portable (`.zip`)
 
-The portable copy is the app image with one extra file. `portable.txt` next to `RelayPony.exe` tells
+The portable copy is `build\native\RelayPony` with one extra file. `portable.txt` next to `RelayPony.exe` tells
 the app to keep its identity, paired devices and settings in a `data` folder beside the exe, where
 the installer version uses `%APPDATA%\relaypony`. Build it after the `.msi`, so the marker never
 ends up inside the installer:
 
 ```bat
-gradlew.bat createDistributable
-copy packaging\windows\portable.txt build\compose\binaries\main\app\RelayPony\portable.txt
-powershell Compress-Archive -Path build\compose\binaries\main\app\RelayPony -DestinationPath RelayPony-windows-portable.zip
+copy packaging\windows\portable.txt build\native\RelayPony\portable.txt
+powershell Compress-Archive -Path build\native\RelayPony -DestinationPath RelayPony-windows-portable.zip
 ```
 
-The zip needs nothing installed: it carries its own Java runtime. If the folder is somewhere the app
+The zip needs nothing installed. If the folder is somewhere the app
 can't write, it falls back to `%APPDATA%\relaypony` so it still starts.
 
 ### Publishing entirely by hand (no CI)

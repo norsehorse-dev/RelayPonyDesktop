@@ -65,44 +65,55 @@ try {
   if ($null -ne $before) { Set-ItemProperty $key $id $before -Type ExpandString } else { Remove-ItemProperty $key $id -ErrorAction SilentlyContinue }
 }
 
-# #7: the archive of classes has to be there and still be accepted after being installed or
-# unzipped. Java says nothing when it turns one down, the app is only slow again. It applies when
-# the app starts in its own folder; every check above ran from another one.
-# _JAVA_OPTIONS because Java applies it last, after the options in the app's own cfg file.
-$classes = Join-Path $work 'classes.log'
-$env:_JAVA_OPTIONS = "-Xlog:class+load:file='$classes'"
-Push-Location $App
-$r = Run @('version')
-$used = (Test-Path $classes) -and (Select-String -Quiet 'com\.relaypony\.desktop\.MainKt source: shared objects file' $classes)
-Check 'startup archive is used' $used
-if (-not $used) {
-  # Why not: whether it is there, what the program was told, and what Java says about it.
-  Get-ChildItem (Join-Path $App 'app'), (Join-Path $App 'runtime') -Recurse -Filter *.jsa | ForEach-Object { Write-Host "  $($_.Length) $($_.FullName)" }
-  Get-Content (Join-Path $App 'app/relaypony-cli.cfg') | Select-String 'java-options' | ForEach-Object { Write-Host "  $($_.Line)" }
-  if (Test-Path $classes) { Select-String 'desktop\.MainKt source' $classes | ForEach-Object { Write-Host "  $($_.Line)" } } else { Write-Host '  no class log was written' }
-  $env:_JAVA_OPTIONS = '-Xlog:cds*=info,class+path=info:stdout'
-  (Run @('version')).Text -split "`r?`n" | Where-Object { $_ -notmatch '\] ok$|checking shared classpath entry' } | Select-Object -First 60 | ForEach-Object { Write-Host "  $_" }
-}
-Pop-Location
-$env:_JAVA_OPTIONS = $null
-
-# Startup, measured and printed, with the archive and without. No limit, so a slow runner can't
-# fail the build. In turns, and with a first run thrown away, so a cold disk doesn't count against one.
-$env:RELAYPONY_DEBUG = '1'
-foreach ($n in 0..3) {
-  foreach ($mode in 'with the archive', 'without it') {
-    $env:_JAVA_OPTIONS = if ($mode -eq 'without it') { '-Xshare:off' } else { $null }
-    $trace = Join-Path $work "startup-$($mode.Replace(' ', '-'))-$n.log"
-    $p = Start-Process $cli -ArgumentList 'gui' -WorkingDirectory $App -RedirectStandardError $trace -RedirectStandardOutput "$trace.out" -PassThru -NoNewWindow
-    for ($i = 0; $i -lt 40 -and -not ((Test-Path $trace) -and (Select-String -Quiet 'app drawn' $trace)); $i++) { Start-Sleep 1 }
-    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    Start-Sleep 1
-    if ($n -eq 0) { continue }
-    Write-Host "startup $mode, run $n"
-    Select-String 'relaypony startup' $trace | ForEach-Object { Write-Host "  $($_.Line)" }
+# #7: the native program. The parts that depend on something being compiled in: HTTPS to the relay, the
+# word-code library (nobody is on the other end, so the right answer is to give up after two minutes),
+# arguments in any language, and a real transfer.
+$env:APPDATA = Join-Path $work 'appdata-native'; New-Item -ItemType Directory $env:APPDATA | Out-Null
+$r = Run @('relay-check'); Check 'every relay call works' ($r.Code -eq 0) $r.Text
+$r = Run @('pair', '--word-code', '47-lantern-orbit-maple')
+Check 'word codes reach the relay' ($r.Text -match 'Nobody entered the code in time' -and $r.Text -notmatch 'Exception') $r.Text
+$name = Join-Path $work "Caf$([char]0xE9) $([char]0x65E5)$([char]0x672C).txt"; Set-Content -LiteralPath $name 'hello'
+$r = Run @('send', $name, '--to', 'Nobody'); Check 'a file name in any language is found' ($r.Code -eq 3) "$($r.Code) $($r.Text)"
+# A portable copy has one identity for both ends, so the transfer is checked on an installed one.
+if (-not (Test-Path (Join-Path $App 'portable.txt'))) {
+$in = Join-Path $work 'in'; $log = Join-Path $work 'transfer.log'
+$receiver = Start-Process $cli -ArgumentList 'receive', '--accept-unpaired', '--port', '45998', '--dir', "`"$in`"" -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
+try {
+  for ($i = 0; $i -lt 60 -and -not (Select-String -Quiet 'Listening on port' $log -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+  $handle = [regex]::Match((Get-Content $log -Raw), 'age1[a-z0-9]+').Value
+  $bytes = New-Object byte[] 50000000; [Random]::new(7).NextBytes($bytes)
+  $big = Join-Path $work 'big.bin'; [IO.File]::WriteAllBytes($big, $bytes)
+  $tiny = Join-Path $work 'clip-20261223-210000.txt'; [IO.File]::WriteAllText($tiny, 'hi')
+  $env:APPDATA = Join-Path $work 'appdata-sender'
+  foreach ($f in $big, $tiny) {
+    $r = Run @('send', $f, '--to', $handle, '--host', '127.0.0.1', '--port', '45998')
+    $got = Join-Path $in (Split-Path $f -Leaf); $same = $false
+    for ($i = 0; $i -lt 20 -and -not $same; $i++) {
+      Start-Sleep -Milliseconds 500
+      try { $same = (Get-FileHash -LiteralPath $got).Hash -eq (Get-FileHash -LiteralPath $f).Hash } catch { }
+    }
+    Check "$(Split-Path $f -Leaf) arrives intact" $same "$($r.Code) $($r.Text)"
   }
+} finally { Stop-Process -Id $receiver.Id -Force -ErrorAction SilentlyContinue }
 }
-$env:_JAVA_OPTIONS = $null
+
+# The window opens from RelayPony.exe the way a shortcut starts it. The time is printed, with no limit on
+# it, so a slow runner can't fail the build.
+New-Item -ItemType Directory (Join-Path $env:APPDATA 'relaypony') -Force | Out-Null
+$settings = if (Test-Path (Join-Path $App 'portable.txt')) { Join-Path $App 'data' } else { Join-Path $env:APPDATA 'relaypony' }
+New-Item -ItemType Directory $settings -Force | Out-Null
+Set-Content (Join-Path $settings 'settings.properties') 'onboarded=true'
+$env:RELAYPONY_DEBUG = '1'; $env:RELAYPONY_EXIT_WHEN_DRAWN = '1'
+foreach ($n in 1..4) {
+  $trace = Join-Path $work "window-$n.log"
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $p = Start-Process $gui -RedirectStandardError $trace -RedirectStandardOutput "$trace.out" -PassThru
+  $ended = $p.WaitForExit(60000); $ms = $clock.ElapsedMilliseconds
+  if (-not $ended) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+  $drawn = [bool](Select-String -Quiet 'app drawn' $trace -ErrorAction SilentlyContinue)
+  Check "the window opens, run $n ($ms ms)" ($ended -and $drawn) (Get-Content $trace -Raw -ErrorAction SilentlyContinue)
+}
+$env:RELAYPONY_DEBUG = $null; $env:RELAYPONY_EXIT_WHEN_DRAWN = $null
 
 if ($script:failed) { throw "$($script:failed) check(s) failed" }
 Write-Host 'All checks passed.'

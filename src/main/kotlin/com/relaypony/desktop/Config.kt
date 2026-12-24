@@ -12,8 +12,8 @@ object Config {
 
     /**
      * The `data` folder of a portable copy, or null for an installed one. A copy is portable when
-     * [PORTABLE_MARKER] sits next to the launcher, whose path the packaged launcher passes in
-     * `jpackage.app-path`. If the folder can't be written (the copy sits somewhere read-only), the
+     * [PORTABLE_MARKER] sits next to the launcher, whose path is in `jpackage.app-path`: the
+     * packaged launcher passes it, or [NativeProgram] sets it. If the folder can't be written (the copy sits somewhere read-only), the
      * app falls back to the user profile so it still starts.
      */
     val portableDataDir: File? = run {

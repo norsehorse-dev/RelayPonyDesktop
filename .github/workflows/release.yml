@@ -128,8 +128,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          # The last one runs Gradle and is the Java the app ships with, as on the Mac. 17 compiles.
-          # The startup archive needs 19 or newer.
+          # The last one runs Gradle and its jpackage makes the installer. 17 compiles.
           java-version: |
             17
             21
@@ -149,34 +148,54 @@ jobs:
             $wix = Get-ChildItem 'C:\Program Files (x86)' -Filter 'WiX Toolset v3*' -Directory | Select-Object -Last 1
             if ($wix) { Join-Path $wix.FullName 'bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
           }
+      - name: GraalVM
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest https://github.com/graalvm/graalvm-ce-builds/releases/download/jdk-25.0.1/graalvm-community-jdk-25.0.1_windows-x64_bin.zip -OutFile graal.zip
+          if ((Get-FileHash graal.zip).Hash -ne 'fde83c5ceec2c75560c747ccd9f314f90e4cf5c5287416e67c4ce442e344ca27') { throw 'GraalVM download does not match its checksum' }
+          Expand-Archive graal.zip C:\graal
+          "GRAAL=$((Get-ChildItem C:\graal -Directory).FullName)" | Out-File $env:GITHUB_ENV -Append
+      - name: Build the native app
+        shell: pwsh
+        run: |
+          ./gradlew.bat createDistributable
+          if ($LASTEXITCODE -ne 0) { throw 'createDistributable failed' }
+          ./packaging/windows/build-native.ps1
       - name: Build msi
         shell: pwsh
         run: |
-          ./gradlew.bat packageMsi
+          ./gradlew.bat packageMsi '-Prelaypony.nativeApp=build/native/RelayPony'
+          if ($LASTEXITCODE -ne 0) { throw 'packageMsi failed' }
           Copy-Item build/compose/binaries/main/msi/RelayPony-*.msi RelayPony-windows.msi
       # Installed under Program Files, which is where #5 happened.
       - name: Check the installed msi
         shell: pwsh
         run: |
-          $p = Start-Process msiexec -ArgumentList '/i', 'RelayPony-windows.msi', '/qn', '/norestart', '/l*v', 'msi.log' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 60; throw "msiexec exited with $($p.ExitCode)" }
+          # Over the last Java version, which is what most people have. None of it may be left behind.
+          Invoke-WebRequest https://github.com/norsehorse-dev/RelayPonyDesktop/releases/download/v5.0.1/RelayPony-windows.msi -OutFile old.msi
+          foreach ($msi in 'old.msi', 'RelayPony-windows.msi') {
+            $p = Start-Process msiexec -ArgumentList '/i', $msi, '/qn', '/norestart', '/l*v', 'msi.log' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 60; throw "msiexec exited with $($p.ExitCode) for $msi" }
+          }
           $app = "$env:ProgramFiles\RelayPony"
+          if (-not (Test-Path "$app\app\relaypony.dll")) { throw 'The native app was not installed.' }
+          if ((Test-Path "$app\runtime") -or (Get-ChildItem "$app\app" -Filter *.jar)) { throw 'The old Java version was left behind.' }
           if (Test-Path "$app\portable.txt") { throw 'The installer carries the portable marker.' }
           $links = Get-ChildItem "$env:PUBLIC\Desktop", "$env:USERPROFILE\Desktop", "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -Filter *.lnk -ErrorAction SilentlyContinue
           $names = $links.Name
           if ($names -contains 'relaypony-cli.lnk') { throw 'The installer made a shortcut for relaypony-cli.' }
           if ($names -notcontains 'RelayPony.lnk') { throw 'The installer made no shortcut for RelayPony.' }
           ./packaging/windows/smoke-test.ps1 $app
-      # The portable copy: the same app image the installer wraps, zipped, with the marker file
+      # The portable copy: the same folder the installer wraps, zipped, with the marker file
       # that tells the app to keep its data in a "data" folder beside the exe. Built after the msi
       # so the marker can never end up inside the installer.
       - name: Build portable zip
         shell: pwsh
         run: |
-          ./gradlew.bat createDistributable
-          $app = 'build/compose/binaries/main/app/RelayPony'
-          if (-not (Test-Path "$app/RelayPony.exe")) { Get-ChildItem build/compose/binaries/main/app -Recurse -Depth 2; throw "RelayPony.exe not found in $app" }
+          $app = 'build/native/RelayPony'
           Copy-Item packaging/windows/portable.txt "$app/portable.txt"
+          Get-ChildItem $app -Recurse -Force -Filter .jpackage.xml | Remove-Item -Force
           Compress-Archive -Path $app -DestinationPath RelayPony-windows-portable.zip
           # Tested on a copy: running a portable app writes its identity into the "data" folder beside it.
           Copy-Item $app portable-check -Recurse

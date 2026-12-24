@@ -1,0 +1,27 @@
+#include <winver.h>
+/* build-native.ps1 passes the version, the program's name and the folder this file is in. */
+1 ICON "relaypony.ico"
+1 24 "launcher.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "NorseHorse"
+      VALUE "FileDescription", PROGRAM_NAME
+      VALUE "FileVersion", VERSION_TEXT
+      VALUE "ProductName", "RelayPony"
+      VALUE "ProductVersion", VERSION_TEXT
+      VALUE "LegalCopyright", "Copyright 2026 NorseHorse"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -87,16 +87,17 @@ Pop-Location
 $env:_JAVA_OPTIONS = $null
 
 # Startup, measured and printed, with the archive and without. No limit, so a slow runner can't
-# fail the build.
-foreach ($mode in 'with the archive', 'without it') {
-  $env:RELAYPONY_DEBUG = '1'
-  $env:_JAVA_OPTIONS = if ($mode -eq 'without it') { '-Xshare:off' } else { $null }
-  foreach ($n in 1..3) {
+# fail the build. In turns, and with a first run thrown away, so a cold disk doesn't count against one.
+$env:RELAYPONY_DEBUG = '1'
+foreach ($n in 0..3) {
+  foreach ($mode in 'with the archive', 'without it') {
+    $env:_JAVA_OPTIONS = if ($mode -eq 'without it') { '-Xshare:off' } else { $null }
     $trace = Join-Path $work "startup-$($mode.Replace(' ', '-'))-$n.log"
     $p = Start-Process $cli -ArgumentList 'gui' -WorkingDirectory $App -RedirectStandardError $trace -RedirectStandardOutput "$trace.out" -PassThru -NoNewWindow
     for ($i = 0; $i -lt 40 -and -not ((Test-Path $trace) -and (Select-String -Quiet 'app drawn' $trace)); $i++) { Start-Sleep 1 }
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep 1
+    if ($n -eq 0) { continue }
     Write-Host "startup $mode, run $n"
     Select-String 'relaypony startup' $trace | ForEach-Object { Write-Host "  $($_.Line)" }
   }

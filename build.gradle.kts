@@ -1,6 +1,8 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
@@ -230,8 +232,8 @@ compose.desktop {
  *   archive was made. So the archive is made with paths relative to the app's folder. They are found
  *   when the app starts in its own folder, as its shortcuts and a double-click do. Started from
  *   anywhere else (a terminal, mostly) it runs without the archive.
- * - Dates. They are only compared when the archive has one, and a jar dated 1970 (zero) counts as
- *   having none, so the jars carry that date while the archive is made. Sizes are still compared.
+ * - Dates. They are only compared when the archive has one, so [clearJarDates] takes them out. A
+ *   jar's size is still compared, and the archive is always replaced together with the jars.
  * With an older JDK, or if the run fails, the app is built without the archive: it starts slower
  * and is otherwise the same.
  */
@@ -254,8 +256,10 @@ fun addStartupArchive(image: File) {
     val jars = app.listFiles().orEmpty().filter { it.name.endsWith(".jar") }
     val cfgs = listOf("RelayPony.cfg", "relaypony-cli.cfg").map { app.resolve(it) }.associateWith { it.readText() }
     val mainCfg = cfgs.keys.first()
+    val jarDate = System.currentTimeMillis() / 1000 * 1000
     try {
-        jars.forEach { it.setLastModified(0) }
+        // One known whole second for all of them, so the dates can be found in the archive.
+        jars.forEach { if (!it.setLastModified(jarDate)) throw GradleException("can't set the date of ${it.path}") }
         val classpath = "app.classpath=\$APPDIR"
         if (classpath !in cfgs.getValue(mainCfg)) throw GradleException("no $classpath in ${mainCfg.path}")
         mainCfg.writeText(cfgs.getValue(mainCfg).replace(classpath, "app.classpath=app"))
@@ -274,6 +278,7 @@ fun addStartupArchive(image: File) {
             return
         }
         archive.setWritable(true)
+        clearJarDates(archive, jars, jarDate)
         cfgs.forEach { (cfg, text) ->
             val section = "[JavaOptions]"
             if (section !in text) throw GradleException("no $section in ${cfg.path}")
@@ -288,10 +293,28 @@ fun addStartupArchive(image: File) {
         logger.lifecycle("RelayPony: startup archive written, ${archive.length() / (1 shl 20)} MB")
     } finally {
         if ("app.classpath=app" in mainCfg.readText()) mainCfg.writeText(cfgs.getValue(mainCfg))
-        // The archive has no date for them, so they can have a real one, which zip and msi want.
-        jars.forEach { it.setLastModified(System.currentTimeMillis()) }
         work.deleteRecursively()
     }
+}
+
+/**
+ * Sets the jar dates in a class archive to zero, which Java reads as "not recorded". Dating the jars
+ * themselves zero does that on Linux, but Windows can't give a file that date. The archive lists
+ * each jar as its date and then its size, eight bytes each: seconds since 1970, or on Windows the
+ * file time as Windows keeps it. Both are known here, and the build stops if a jar isn't found.
+ */
+fun clearJarDates(archive: File, jars: List<File>, jarDate: Long) {
+    val recorded = if (hostOs.startsWith("windows")) (jarDate + 11_644_473_600_000L) * 10_000L else jarDate / 1000
+    val missing = jars.groupingBy { it.length() }.eachCount().toMutableMap()
+    val data = ByteBuffer.wrap(archive.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+    for (at in 0..data.limit() - 16 step 8) {
+        if (data.getLong(at) != recorded) continue
+        val left = missing[data.getLong(at + 8)] ?: continue
+        data.putLong(at, 0L)
+        missing[data.getLong(at + 8)] = left - 1
+    }
+    if (missing.values.any { it != 0 }) throw GradleException("the startup archive doesn't list the jars as expected: $missing")
+    archive.writeBytes(data.array())
 }
 
 // Windows: a second, console program for the command line (#8). RelayPony.exe is a windowed program,
